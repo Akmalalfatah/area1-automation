@@ -5,19 +5,33 @@ import fs from 'node:fs/promises'
 import {analyzeSite,listSites,scheduleLabel,validateEvaluation,siteData,saveEvaluation,normalizeSite,sourceDate,buildPunchlistSummaryWorkbook} from '../server/pm-site.js'
 
 test('Punchlist Excel contains three infographics above all summary tables',async()=>{
-  const summary={month:'2026-12',regions:['R01_Sumbagut'],status_by_regional:[{status:'Ada Temuan',R01_Sumbagut:3,total:3},{status:'Notes Kosong',R01_Sumbagut:1,total:1}],category_counts:[{category:'Power',R01_Sumbagut:2,total:2},{category:'Environment',R01_Sumbagut:1,total:1}],subcategory_counts:[{category:'Power',subcategory:'Battery',R01_Sumbagut:2,total:2},{category:'Environment',subcategory:'AC',R01_Sumbagut:1,total:1}]}
+  const summary={month:'2026-12',date_from:'2026-12-01',date_to:'2026-12-31',regions:['R01_Sumbagut'],status_by_regional:[{status:'Ada Temuan',R01_Sumbagut:3,total:3},{status:'Notes Kosong',R01_Sumbagut:1,total:1}],category_counts:[{category:'Power',R01_Sumbagut:2,total:2},{category:'Environment',R01_Sumbagut:1,total:1}],subcategory_counts:[{category:'Power',subcategory:'Battery',R01_Sumbagut:2,total:2},{category:'Environment',subcategory:'AC',R01_Sumbagut:1,total:1}]}
   const image=`data:image/png;base64,${(await fs.readFile(new URL('../web/static/logo-triple-e.png',import.meta.url))).toString('base64')}`
   const buffer=await buildPunchlistSummaryWorkbook(summary,'punchlist_l0',[image,image,image]).xlsx.writeBuffer()
   const opened=new ExcelJS.Workbook();await opened.xlsx.load(buffer)
   assert.deepEqual(opened.worksheets.map(sheet=>sheet.name),['Ringkasan','Status Notes','Per Kategori','Per Sub Kategori'])
   assert.equal(opened.getWorksheet('Ringkasan').getImages().length,3)
-  assert.equal(opened.getWorksheet('Ringkasan').getCell('A29').value,'STATUS NOTES')
-  assert.equal(opened.getWorksheet('Ringkasan').getCell('A35').value,'PER KATEGORI')
-  assert.equal(opened.getWorksheet('Ringkasan').getCell('A41').value,'PER SUB KATEGORI')
-  assert.equal(opened.getWorksheet('Ringkasan').getCell('B44').value,'AC')
+  assert.equal(opened.getWorksheet('Ringkasan').getCell('A15').value,'STATUS NOTES')
+  assert.equal(opened.getWorksheet('Ringkasan').getCell('B15').value,'1 Desember 2026 sampai 31 Desember 2026')
+  assert.equal(opened.getWorksheet('Status Notes').getCell('B2').value,'1 Desember 2026 sampai 31 Desember 2026')
+  assert.equal(opened.getWorksheet('Ringkasan').getCell('E15').value,'PER KATEGORI')
+  assert.equal(opened.getWorksheet('Ringkasan').getCell('I15').value,'PER SUB KATEGORI')
+  assert.equal(opened.getWorksheet('Ringkasan').getCell('J18').value,'AC')
+  for(const image of opened.getWorksheet('Ringkasan').getImages()){
+    assert.ok(image.range.ext.width>0&&image.range.ext.width<=300)
+    assert.ok(image.range.ext.height>0&&image.range.ext.height<=225)
+  }
   assert.deepEqual(opened.worksheets.slice(1).map(sheet=>sheet.rowCount),[5,5,5])
   assert.equal(opened.getWorksheet('Per Kategori').getCell('A5').value,'Environment')
   assert.equal(opened.getWorksheet('Per Sub Kategori').getCell('B5').value,'AC')
+})
+test('Punchlist overview aligns three tables side by side for three regionals',()=>{
+  const workbook=buildPunchlistSummaryWorkbook({date_from:'2026-12-01',date_to:'2026-12-31',regions:['R01','R02','R10'],status_by_regional:[{status:'Ada Temuan',R01:3,R02:2,R10:2,total:7}],category_counts:[{category:'BATTERY',R01:2,R02:1,R10:1,total:4}],subcategory_counts:[{category:'BATTERY',subcategory:'Kondisi baterai',R01:2,R02:1,R10:1,total:4}]})
+  const sheet=workbook.getWorksheet('Ringkasan')
+  assert.equal(sheet.getCell('A15').value,'STATUS NOTES')
+  assert.equal(sheet.getCell('G15').value,'PER KATEGORI')
+  assert.equal(sheet.getCell('M15').value,'PER SUB KATEGORI')
+  assert.equal(sheet.getCell('R17').value,4)
 })
 import {parsePreventiveWorkbook,buildPreventiveDashboard} from '../server/preventive.js'
 import {databaseEnabled,getPool,savePreventiveUpload,loadPreventiveRows} from '../server/db.js'
@@ -97,3 +111,4 @@ test('MySQL evaluation save, read and edit; same-day PM kinds remain independent
   assert.equal((await loadPreventiveRows()).filter(row=>row.maintenance_kind==='genset').length,oldCount)
 })
 test.after(async()=>{if(databaseEnabled)await getPool().end()})
+

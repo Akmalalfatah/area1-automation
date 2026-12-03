@@ -9,9 +9,11 @@ import {generateGeminiJson} from './services.js'
 import {productivityRow,buildProductivityDataset,saveProductivitySnapshot} from './productivity.js'
 
 export const normalizeSite=value=>String(value??'').trim().toUpperCase()
+const punchlistDateLabel=value=>/^\d{4}-\d{2}-\d{2}$/.test(String(value||''))?new Intl.DateTimeFormat('id-ID',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'}).format(new Date(`${value}T00:00:00Z`)):'-'
 export function buildPunchlistSummaryWorkbook(summary={},level='punchlist_l0',images=[]){
   const workbook=new ExcelJS.Workbook()
   const regions=summary.regions||[]
+  const dateRange=`${punchlistDateLabel(summary.date_from)} sampai ${punchlistDateLabel(summary.date_to)}`
   const sections=[
     ['Status Notes',['Status Notes'],summary.status_by_regional||[],row=>[row.status]],
     ['Per Kategori',['Kategori'],summary.category_counts||[],row=>[row.category]],
@@ -19,42 +21,60 @@ export function buildPunchlistSummaryWorkbook(summary={},level='punchlist_l0',im
   ]
   const overview=workbook.addWorksheet('Ringkasan',{views:[{state:'frozen',ySplit:3}]})
   overview.getCell('A1').value=`TEMUAN ${level==='review_l1'?'REVIEW L1':'PUNCHLIST L0'}`
-  overview.getCell('A2').value=`Periode: ${summary.month||'-'}`
-  overview.getRow(1).height=30
-  overview.getRow(1).font={bold:true,size:16,color:{argb:'FFFFFFFF'}}
-  overview.getRow(1).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF173E68'}}
-  for(let col=1;col<=21;col++)overview.getColumn(col).width=12
+  overview.getCell('A2').value=`Rentang tanggal: ${dateRange}`
+  overview.getRow(1).height=26
+  overview.getRow(1).font={bold:true,size:14,color:{argb:'FF303030'}}
+  for(let col=1;col<=3*(regions.length+3);col++)overview.getColumn(col).width=12
+  overview.getColumn(1).width=20
   for(let index=0;index<3;index++){
     const value=images[index]
     if(typeof value!=='string'||!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(value)||value.length>1500000)continue
+    const png=Buffer.from(value.slice('data:image/png;base64,'.length),'base64')
+    const sourceWidth=png.readUInt32BE(16),sourceHeight=png.readUInt32BE(20)
+    if(!sourceWidth||!sourceHeight)continue
+    const scale=Math.min(300/sourceWidth,225/sourceHeight)
     const imageId=workbook.addImage({base64:value,extension:'png'})
-    overview.addImage(imageId,{tl:{col:index*7,row:3},ext:{width:425,height:325}})
+    overview.addImage(imageId,{tl:{col:index*3.5,row:3},ext:{width:Math.round(sourceWidth*scale),height:Math.round(sourceHeight*scale)}})
   }
-  let sectionRow=29
-  for(const [name,labels,rows,labelsOf] of sections){
-    overview.getCell(sectionRow,1).value=name.toUpperCase()
-    overview.getRow(sectionRow).height=23
-    overview.getRow(sectionRow).font={bold:true,size:12,color:{argb:'FFFFFFFF'}}
-    overview.getRow(sectionRow).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF173E68'}}
-    const headerRow=overview.getRow(sectionRow+1)
-    headerRow.values=[...labels,...regions.map(region=>String(region).replace(/_/g,' ')),'Total']
-    headerRow.font={bold:true,color:{argb:'FFFFFFFF'}}
-    headerRow.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF3979A5'}}
-    headerRow.height=22
-    rows.forEach((row,index)=>{overview.getRow(sectionRow+2+index).values=[...labelsOf(row),...regions.map(region=>Number(row[region]||0)),Number(row.total||0)]})
-    sectionRow+=rows.length+4
-  }
+  const sectionRow=15
+  overview.getRow(sectionRow).height=21
+  overview.getRow(sectionRow+1).height=20
+  sections.forEach(([name,labels,rows,labelsOf],sectionIndex)=>{
+    const startCol=1+sections.slice(0,sectionIndex).reduce((col,[,previousLabels])=>col+previousLabels.length+regions.length+2,0)
+    const heading=overview.getCell(sectionRow,startCol)
+    heading.value=name.toUpperCase()
+    heading.font={bold:true,size:11,color:{argb:'FF303030'}}
+    if(name==='Status Notes'){
+      const period=overview.getCell(sectionRow,startCol+1)
+      period.value=dateRange
+      period.font={bold:true,size:11,color:{argb:'FF303030'}}
+    }
+    const headers=[...labels,...regions.map(region=>String(region).replace(/_/g,' ')),'Total']
+    headers.forEach((label,index)=>{
+      const cell=overview.getCell(sectionRow+1,startCol+index)
+      cell.value=label
+      cell.font={bold:true,color:{argb:'FF303030'}}
+      cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFECEFF1'}}
+    })
+    rows.forEach((row,index)=>{
+      const values=[...labelsOf(row),...regions.map(region=>Number(row[region]||0)),Number(row.total||0)]
+      values.forEach((value,column)=>{overview.getCell(sectionRow+2+index,startCol+column).value=value})
+    })
+  })
+  overview.getColumn(1+sections[0][1].length+regions.length+2).width=13
+  const subStart=1+sections.slice(0,2).reduce((col,[,labels])=>col+labels.length+regions.length+2,0)
+  overview.getColumn(subStart).width=17
+  overview.getColumn(subStart+1).width=14
   for(const [name,labels,rows,labelsOf] of sections){
     const sheet=workbook.addWorksheet(name,{views:[{state:'frozen',ySplit:3}]})
     sheet.addRow([level==='review_l1'?'REVIEW L1':'PUNCHLIST L0',name])
-    sheet.addRow(['Periode',summary.month||'-'])
+    sheet.addRow(['Rentang tanggal',dateRange])
     sheet.addRow([...labels,...regions.map(region=>String(region).replace(/_/g,' ')),'Total'])
     for(const row of rows)sheet.addRow([...labelsOf(row),...regions.map(region=>Number(row[region]||0)),Number(row.total||0)])
     sheet.autoFilter={from:{row:3,column:1},to:{row:Math.max(3,sheet.rowCount),column:labels.length+regions.length+1}}
-    sheet.getRow(1).font={bold:true,size:14,color:{argb:'FFFFFFFF'}}
-    sheet.getRow(1).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF173E68'}}
-    sheet.getRow(3).font={bold:true,color:{argb:'FFFFFFFF'}}
-    sheet.getRow(3).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF3979A5'}}
+    sheet.getRow(1).font={bold:true,size:13,color:{argb:'FF303030'}}
+    sheet.getRow(3).font={bold:true,color:{argb:'FF303030'}}
+    sheet.getRow(3).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FFECEFF1'}}
     labels.forEach((_,index)=>{sheet.getColumn(index+1).width=index===0?32:36})
     for(let index=labels.length+1;index<=labels.length+regions.length+1;index++)sheet.getColumn(index).width=18
     sheet.getColumn(labels.length+regions.length+1).font={bold:true}
@@ -477,6 +497,9 @@ export async function listPunchlistSites(data,filters={}){
   const end=month?new Date(Date.UTC(Number(month.slice(0,4)),Number(month.slice(5,7)),0)).getUTCDate():null
   const {search,category,...sourceFilters}=filters
   const base=listSites(data,{...sourceFilters,date_from:month?`${month}-01`:filters.date_from,date_to:month?`${month}-${String(end).padStart(2,'0')}`:filters.date_to})
+  const scheduleDates=(base.rows||[]).map(row=>String(row.schedule_date||'').slice(0,10)).filter(value=>/^\d{4}-\d{2}-\d{2}$/.test(value)).sort()
+  const dateFrom=month?`${month}-01`:filters.date_from||scheduleDates[0]||''
+  const dateTo=month?`${month}-${String(end).padStart(2,'0')}`:filters.date_to||scheduleDates.at(-1)||''
   // Satu site dapat memiliki beberapa ticket pada bulan yang sama. Punchlist adalah
   // catatan per site, sehingga gunakan satu record terbaru per Site ID agar card,
   // hitungan, dan filter status tidak berulang atau saling tertukar.
@@ -501,7 +524,7 @@ export async function listPunchlistSites(data,filters={}){
     const status_by_regional=['Ada Temuan','Tidak Ada Temuan','Notes Kosong'].map(status=>({status,...Object.fromEntries(regions.map(region=>[region,rows.filter(row=>row.regional===region&&row.status_note===status).length])),total:rows.filter(row=>row.status_note===status).length}))
     const allFindings=rows.flatMap(row=>row.findings.map(finding=>({...finding,regional:row.regional,site_id:row.site_id,ticket_no:row.ticket_no})))
     const countBy=(field,extra=[])=>[...new Set(allFindings.map(item=>item[field]))].sort().map(value=>{const items=allFindings.filter(item=>item[field]===value),byRegion=Object.fromEntries(regions.map(region=>[region,items.filter(item=>item.regional===region).length]));return{[field]:value,...Object.fromEntries(extra.map(key=>[key,items[0]?.[key]||''])),...byRegion,total:items.length,affected_sites:new Set(items.map(item=>item.ticket_no||item.site_id)).size}})
-    return{rows,summary:{level,month,regions,total_tickets:rows.length,total_findings:allFindings.length,status_by_regional,category_counts:countBy('category'),subcategory_counts:countBy('subcategory',['category'])}}
+    return{rows,summary:{level,month,date_from:dateFrom,date_to:dateTo,regions,total_tickets:rows.length,total_findings:allFindings.length,status_by_regional,category_counts:countBy('category'),subcategory_counts:countBy('subcategory',['category'])}}
   }
   const reviewL1=summarize('review_l1'),punchlistL0=summarize('punchlist_l0')
   return{rows:reviewL1.rows,l0_rows:punchlistL0.rows,selected_month:month||months[0]||'',options:{month:months,regional:[...new Set(uniqueRows.map(row=>row.regional).filter(Boolean))].sort(),nop:[...new Set(uniqueRows.map(row=>row.nop).filter(Boolean))].sort()},taxonomy:punchlistTaxonomy(),summary:reviewL1.summary,l0_summary:punchlistL0.summary}

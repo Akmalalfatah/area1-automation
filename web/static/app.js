@@ -2090,6 +2090,7 @@ class PunchlistWorkspace extends React.Component {
     const regionColors = ["#173e68", "#3979a5", "#e27b2b", "#0b8a5b"];
     const summaryTab = s.summaryTab || "status", summaryMode = s.summaryMode || "chart", openCategory = s.openCategory || "";
     const statusRow = (name) => (summary.status_by_regional || []).find((row) => row.status === name) || {};
+    const share = (value, total) => `${new Intl.NumberFormat("id-ID", { maximumFractionDigits: 1 }).format(total > 0 ? Number(value || 0) / total * 100 : 0)}%`;
     const downloadVisualImage = async (id, filename) => { try { const blob = await window.captureElementToBlob(document.getElementById(id)); window.downloadBlob(blob, `${filename}-${activeLevel}-${s.month || "periode-aktif"}.png`); } catch (error) { window.alert(`Download gambar gagal: ${error.message}`); } };
     const visualHead = (title, id, filename) => h("div", { className: "pl-viz-head" }, h("h3", null, title), h("button", { type: "button", className: "pm-export-button pm-export-image pl-viz-download", onClick: () => downloadVisualImage(id, filename) }, h(Download, { size: 12 }), "Download Image"));
 
@@ -2103,19 +2104,19 @@ class PunchlistWorkspace extends React.Component {
     const donutCard = h("section", { id: "pm-punchlist-viz-coverage", className: "pl-viz-card" }, visualHead("COVERAGE CATATAN", "pm-punchlist-viz-coverage", "Coverage-Catatan"),
       h("div", { className: "pl-donut-wrap" },
         h("div", { className: "pl-donut" }, h("svg", { viewBox: "0 0 42 42", role: "img", "aria-label": `${percent}% site sudah dicatat` }, h("circle", { cx: 21, cy: 21, r: 15.9155, fill: "none", stroke: "#e8eef4", strokeWidth: 5 }), ...arcs), h("div", { className: "pl-donut-center" }, h("strong", null, `${percent}%`), h("span", null, "sudah dicatat"))),
-        h("ul", { className: "pl-legend" }, ...donutParts.map(([key, value, color, label]) => h("li", { key }, h("i", { style: { background: color } }), h("span", null, label), h("b", null, number(value)))))));
+        h("ul", { className: "pl-legend" }, ...donutParts.map(([key, value, color, label]) => h("li", { key }, h("i", { style: { background: color } }), h("span", null, label), h("b", null, `${number(value)} site (${share(value, total)})`))))));
 
     /* Visual 2: top kategori */
     const topCategories = [...(summary.category_counts || [])].filter((row) => Number(row.total) > 0).sort((a, b) => Number(b.total) - Number(a.total)).slice(0, 5);
     const topMax = Math.max(1, ...topCategories.map((row) => Number(row.total)));
     const topCard = h("section", { id: "pm-punchlist-viz-category", className: "pl-viz-card" }, visualHead("KATEGORI TEMUAN TERBANYAK", "pm-punchlist-viz-category", "Kategori-Temuan"),
-      topCategories.length ? h("ol", { className: "pl-rank" }, ...topCategories.map((row, index) => h("li", { key: row.category }, h("span", { className: "pl-rank-no" }, index + 1), h("button", { type: "button", className: "pl-rank-select", onClick: () => this.selectFinding(row.category) }, h("p", null, row.category, h("b", null, number(row.total))), h("div", { className: "pl-rank-track" }, h("i", { style: { width: `${Number(row.total) / topMax * 100}%` } })))))) : h("p", { className: "pl-table-empty" }, "Belum ada temuan terklasifikasi."));
+      topCategories.length ? h("ol", { className: "pl-rank" }, ...topCategories.map((row, index) => h("li", { key: row.category }, h("span", { className: "pl-rank-no" }, index + 1), h("button", { type: "button", className: "pl-rank-select", onClick: () => this.selectFinding(row.category) }, h("p", null, row.category, h("b", null, `${number(row.total)} temuan (${share(row.total, summary.total_findings)})`)), h("div", { className: "pl-rank-track" }, h("i", { style: { width: `${Number(row.total) / topMax * 100}%` } })))))) : h("p", { className: "pl-table-empty" }, "Belum ada temuan terklasifikasi."));
 
     /* Visual 3: komposisi per regional */
     const regionalCard = h("section", { id: "pm-punchlist-viz-regional", className: "pl-viz-card" }, visualHead("KOMPOSISI PER REGIONAL", "pm-punchlist-viz-regional", "Komposisi-Regional"),
       regions.length ? h("div", { className: "pl-stack-list" }, ...regions.map((region) => {
         const a = Number(statusRow("Ada Temuan")[region] || 0), c = Number(statusRow("Tidak Ada Temuan")[region] || 0), e = Number(statusRow("Notes Kosong")[region] || 0), t = a + c + e || 1;
-        return h("div", { key: region, className: "pl-stack-row" }, h("p", null, regionLabel(region), h("b", null, `${number(a + c + e)} site`)), h("div", { className: "pl-stack-track", title: `Ada temuan ${a} · Tidak ada ${c} · Belum dicatat ${e}` }, h("i", { style: { width: `${a / t * 100}%`, background: "#b97a33" } }), h("i", { style: { width: `${c / t * 100}%`, background: "#0b8a5b" } }), h("i", { style: { width: `${e / t * 100}%`, background: "#75859a" } })));
+        return h("div", { key: region, className: "pl-stack-row" }, h("p", null, regionLabel(region), h("b", null, `${number(a + c + e)} site`)), h("div", { className: "pl-stack-track", title: `Ada temuan ${a} · Tidak ada ${c} · Belum dicatat ${e}` }, h("i", { style: { width: `${a / t * 100}%`, background: "#b97a33" } }), h("i", { style: { width: `${c / t * 100}%`, background: "#0b8a5b" } }), h("i", { style: { width: `${e / t * 100}%`, background: "#75859a" } })), h("div", { className: "pl-stack-breakdown" }, ...[["Ada temuan", a, "#b97a33"], ["Tidak ada", c, "#0b8a5b"], ["Belum dicatat", e, "#75859a"]].map(([label, value, color]) => h("span", { key: label }, h("i", { style: { background: color } }), `${label}: ${number(value)} (${share(value, a + c + e)})`))));
       })) : h("p", { className: "pl-table-empty" }, "Belum ada data regional."));
 
     /* Infografik Punchlist L0 memakai struktur yang sama dengan Review L1. */

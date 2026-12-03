@@ -217,6 +217,9 @@
 .pl-stack-row p b { color:#8090a2; font-weight:600; }
 .pl-stack-track { display:flex; height:14px; overflow:hidden; background:#e8eef4; }
 .pl-stack-track i { display:block; height:100%; }
+.pl-stack-breakdown { display:flex; flex-wrap:wrap; gap:4px 10px; margin-top:6px; color:#53657a; font-size:9px; }
+.pl-stack-breakdown span { display:inline-flex; align-items:center; gap:4px; white-space:nowrap; }
+.pl-stack-breakdown i { display:inline-block; width:7px; height:7px; border-radius:2px; }
 
 /* ---------- Panel bertab ---------- */
 .pl-tabpanel { border:1px solid #d8e1eb; background:#fff; }
