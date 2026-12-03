@@ -1749,10 +1749,44 @@ function drawWrappedText(context, text, x, y, maxWidth, lineHeight) {
   lines.forEach((item, index) => context.fillText(item, x, start + index * lineHeight));
 }
 async function captureElementToBlob(element) {
-  if (!element) throw new Error("Tabel KPI belum tersedia.");
+  if (!element) throw new Error("Area gambar belum tersedia.");
   const table = element.querySelector("table");
   const viewport = element.querySelector(".kpi-scrollbar");
-  if (!table || !viewport) throw new Error("Isi tabel KPI belum tersedia.");
+  if (!table || !viewport) {
+    const rect = element.getBoundingClientRect();
+    const width = Math.ceil(Math.max(element.scrollWidth, rect.width));
+    const height = Math.ceil(Math.max(element.scrollHeight, rect.height));
+    if (!width || !height) throw new Error("Area gambar belum siap.");
+    const clone = element.cloneNode(true);
+    const originalNodes = [element, ...element.querySelectorAll("*")];
+    const clonedNodes = [clone, ...clone.querySelectorAll("*")];
+    originalNodes.forEach((node, index) => {
+      const style = getComputedStyle(node);
+      clonedNodes[index].setAttribute("style", Array.from(style).map(name => `${name}:${style.getPropertyValue(name)};`).join(""));
+    });
+    clone.querySelectorAll(".pl-viz-download").forEach(button => button.remove());
+    const wrapper = document.createElement("div");
+    wrapper.setAttribute("xmlns", "http://www.w3.org/1999/xhtml");
+    wrapper.style.width = `${width}px`;
+    wrapper.style.height = `${height}px`;
+    wrapper.appendChild(clone);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><foreignObject width="100%" height="100%">${new XMLSerializer().serializeToString(wrapper)}</foreignObject></svg>`;
+    const image = new Image();
+    image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+    await image.decode();
+    const scale = Math.min(2, 16000 / Math.max(width, height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.ceil(width * scale);
+    canvas.height = Math.ceil(height * scale);
+    const context = canvas.getContext("2d");
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.scale(scale, scale);
+    context.drawImage(image, 0, 0);
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+    if (!blob) throw new Error("Gambar tidak dapat dibuat.");
+    return blob;
+  }
   const previousLeft = viewport.scrollLeft, previousTop = viewport.scrollTop;
   viewport.scrollLeft = 0;
   viewport.scrollTop = 0;
@@ -2115,20 +2149,40 @@ class PunchlistWorkspace extends React.Component {
         body = h("div", { className: "pl-bars" }, legend, summaryTab === "status" ? rows.map((row) => h("div", { key: row.status }, barRow(row, max, row.status))) : summaryTab === "category" ? rows.map((row) => h("div", { key: row.category }, barRow(row, max, row.category, "", () => this.selectFinding(row.category)))) : rows.map((row, index) => h("div", { key: `${row.category}-${row.subcategory}-${index}` }, barRow(row, max, [h("span", { key: "t" }, row.subcategory), h("em", { key: "n" }, row.category)], "", () => this.selectFinding(row.category, row.subcategory)))));
       }
     }
-    const exportRows = summaryTab === "status" ? statusRows : summaryTab === "category" ? categoryRows : subRows;
     const downloadPunchlistImage = async () => { try { const blob = await window.captureElementToBlob(document.getElementById("pm-punchlist-summary-export")); window.downloadBlob(blob, `Temuan-${activeLevel}-${summaryTab}-${s.month || "periode-aktif"}.png`); } catch (error) { window.alert(`Download gambar gagal: ${error.message}`); } };
-    const downloadPunchlistExcel = () => { const headings = summaryTab === "status" ? ["Status Catatan"] : summaryTab === "category" ? ["Kategori"] : ["Kategori", "Sub Kategori"]; const text = [headings.concat(columns.map(column => column === "total" ? "Total" : regionLabel(column))).join("\t"), ...exportRows.map(row => [summaryTab === "status" ? row.status : row.category, ...(summaryTab === "sub" ? [row.subcategory] : []), ...columns.map(column => Number(row[column] || 0))].join("\t"))].join("\n"); window.downloadBlob(new Blob(["\ufeff" + text], { type: "application/vnd.ms-excel;charset=utf-8" }), `Temuan-${activeLevel}-${summaryTab}-${s.month || "periode-aktif"}.xls`); };
+    const downloadPunchlistExcel = async () => {
+      this.setState({ exportingPunchlist: true });
+      try {
+        const toDataUrl = blob => new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => reject(new Error("Gambar infografik tidak dapat dibaca.")); reader.readAsDataURL(blob); });
+        const images = [];
+        for (const id of ["pm-punchlist-viz-coverage", "pm-punchlist-viz-category", "pm-punchlist-viz-regional"]) {
+          images.push(await toDataUrl(await window.captureElementToBlob(document.getElementById(id))));
+        }
+        const filters = { level: activeLevel };
+        for (const key of ["month", "regional", "nop", "search", "category"]) if (s[key]) filters[key] = s[key];
+        const response = await fetch("/api/punchlist/export.xlsx", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ filters, images }) });
+        if (!response.ok) {
+          const body = await response.json().catch(() => ({}));
+          throw new Error(body.detail || body.error || "File Excel tidak dapat dibuat.");
+        }
+        window.downloadBlob(await response.blob(), `PM-Punchlist-${activeLevel}-${s.month || "periode-aktif"}.xlsx`);
+      } catch (error) {
+        window.alert(`Download Excel gagal: ${error.message}`);
+      } finally {
+        this.setState({ exportingPunchlist: false });
+      }
+    };
     const tabPanel = h("section", { className: "pl-tabpanel" },
       h("div", { className: "pl-tabbar" },
         h("div", { className: "pl-tabs", role: "tablist", "aria-label": "Rekap temuan" }, ...tabs.map(([key, label, count]) => h("button", { key, type: "button", role: "tab", "aria-selected": summaryTab === key, className: "pl-tab", onClick: () => this.setState({ summaryTab: key }) }, label, h("b", null, count)))),
-        h("div", { className: "pl-export-controls" }, h("div", { className: "pl-mode", role: "group", "aria-label": "Tampilan" }, ...[["chart", "Grafik"], ["table", "Tabel"]].map(([key, label]) => h("button", { key, type: "button", "aria-pressed": summaryMode === key, onClick: () => this.setState({ summaryMode: key }) }, label))), h("button", { type: "button", className: `pm-export-button ${summaryMode === "chart" ? "pm-export-image" : "pm-export-excel"}`, onClick: summaryMode === "chart" ? downloadPunchlistImage : downloadPunchlistExcel }, h(summaryMode === "chart" ? Download : FileSpreadsheet, { size: 13 }), summaryMode === "chart" ? "Download Image" : "Download Excel"))),
+        h("div", { className: "pl-export-controls" }, h("div", { className: "pl-mode", role: "group", "aria-label": "Tampilan" }, ...[["chart", "Grafik"], ["table", "Tabel"]].map(([key, label]) => h("button", { key, type: "button", "aria-pressed": summaryMode === key, onClick: () => this.setState({ summaryMode: key }) }, label))), h("button", { type: "button", className: `pm-export-button ${summaryMode === "chart" ? "pm-export-image" : "pm-export-excel"}`, disabled: s.exportingPunchlist, onClick: summaryMode === "chart" ? downloadPunchlistImage : downloadPunchlistExcel }, h(summaryMode === "chart" ? Download : FileSpreadsheet, { size: 13 }), summaryMode === "chart" ? "Download Image" : s.exportingPunchlist ? "Menyiapkan Excel..." : "Download Excel"))),
       h("div", { id: "pm-punchlist-summary-export", className: "pl-tabbody", role: "tabpanel" }, body));
 
     const levelTitle = activeLevel === "punchlist_l0" ? "PUNCHLIST L0" : "REVIEW L1", levelDescription = activeLevel === "punchlist_l0" ? "Klasifikasi otomatis dari Notes PM Site yang diisi petugas lapangan." : "Klasifikasi otomatis dari review L1 yang tersimpan di website.";
     const othersCallout = others && Number(others.total) > 0 && h("div", { className: "pl-callout-actions" },
       h("button", { type: "button", onClick: this.reviewOthers, className: "pl-callout" }, h("span", { className: "pl-callout-text" }, h("small", null, "KLASIFIKASI OTOMATIS"), h("strong", null, `${number(others.total)} TEMUAN LAINNYA`), h("em", null, "Diproses otomatis oleh Gemini; buka hanya untuk review manual yang masih Lainnya")), h(ChevronRight, { size: 19 })));
     const summaryView = h("section", { className: "corporate-panel pl-section" },
-      h("div", { className: "pl-section-head" }, h("div", null, h("p", { className: "pl-eyebrow" }, `REKAP OTOMATIS — ${levelTitle}`), h("h2", { className: "section-title" }, `TEMUAN ${levelTitle}`), h("p", { className: "pl-section-desc" }, levelDescription))),
+      h("div", { className: "pl-section-head" }, h("div", null, h("p", { className: "pl-eyebrow" }, `REKAP OTOMATIS — ${levelTitle}`), h("h2", { className: "section-title" }, `TEMUAN ${levelTitle}`), h("p", { className: "pl-section-desc" }, levelDescription)), h("button", { type: "button", className: "pm-export-button pm-export-excel", disabled: s.exportingPunchlist, onClick: downloadPunchlistExcel }, h(FileSpreadsheet, { size: 14 }), s.exportingPunchlist ? "Menyiapkan Excel..." : "Download Excel Lengkap")),
       othersCallout,
       h("div", { className: "pl-viz" }, donutCard, topCard, regionalCard),
       tabPanel);

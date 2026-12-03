@@ -9,6 +9,58 @@ import {generateGeminiJson} from './services.js'
 import {productivityRow,buildProductivityDataset,saveProductivitySnapshot} from './productivity.js'
 
 export const normalizeSite=value=>String(value??'').trim().toUpperCase()
+export function buildPunchlistSummaryWorkbook(summary={},level='punchlist_l0',images=[]){
+  const workbook=new ExcelJS.Workbook()
+  const regions=summary.regions||[]
+  const sections=[
+    ['Status Notes',['Status Notes'],summary.status_by_regional||[],row=>[row.status]],
+    ['Per Kategori',['Kategori'],summary.category_counts||[],row=>[row.category]],
+    ['Per Sub Kategori',['Kategori','Sub Kategori'],summary.subcategory_counts||[],row=>[row.category,row.subcategory]]
+  ]
+  const overview=workbook.addWorksheet('Ringkasan',{views:[{state:'frozen',ySplit:3}]})
+  overview.getCell('A1').value=`TEMUAN ${level==='review_l1'?'REVIEW L1':'PUNCHLIST L0'}`
+  overview.getCell('A2').value=`Periode: ${summary.month||'-'}`
+  overview.getRow(1).height=30
+  overview.getRow(1).font={bold:true,size:16,color:{argb:'FFFFFFFF'}}
+  overview.getRow(1).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF173E68'}}
+  for(let col=1;col<=21;col++)overview.getColumn(col).width=12
+  for(let index=0;index<3;index++){
+    const value=images[index]
+    if(typeof value!=='string'||!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(value)||value.length>1500000)continue
+    const imageId=workbook.addImage({base64:value,extension:'png'})
+    overview.addImage(imageId,{tl:{col:index*7,row:3},ext:{width:425,height:325}})
+  }
+  let sectionRow=29
+  for(const [name,labels,rows,labelsOf] of sections){
+    overview.getCell(sectionRow,1).value=name.toUpperCase()
+    overview.getRow(sectionRow).height=23
+    overview.getRow(sectionRow).font={bold:true,size:12,color:{argb:'FFFFFFFF'}}
+    overview.getRow(sectionRow).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF173E68'}}
+    const headerRow=overview.getRow(sectionRow+1)
+    headerRow.values=[...labels,...regions.map(region=>String(region).replace(/_/g,' ')),'Total']
+    headerRow.font={bold:true,color:{argb:'FFFFFFFF'}}
+    headerRow.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF3979A5'}}
+    headerRow.height=22
+    rows.forEach((row,index)=>{overview.getRow(sectionRow+2+index).values=[...labelsOf(row),...regions.map(region=>Number(row[region]||0)),Number(row.total||0)]})
+    sectionRow+=rows.length+4
+  }
+  for(const [name,labels,rows,labelsOf] of sections){
+    const sheet=workbook.addWorksheet(name,{views:[{state:'frozen',ySplit:3}]})
+    sheet.addRow([level==='review_l1'?'REVIEW L1':'PUNCHLIST L0',name])
+    sheet.addRow(['Periode',summary.month||'-'])
+    sheet.addRow([...labels,...regions.map(region=>String(region).replace(/_/g,' ')),'Total'])
+    for(const row of rows)sheet.addRow([...labelsOf(row),...regions.map(region=>Number(row[region]||0)),Number(row.total||0)])
+    sheet.autoFilter={from:{row:3,column:1},to:{row:Math.max(3,sheet.rowCount),column:labels.length+regions.length+1}}
+    sheet.getRow(1).font={bold:true,size:14,color:{argb:'FFFFFFFF'}}
+    sheet.getRow(1).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF173E68'}}
+    sheet.getRow(3).font={bold:true,color:{argb:'FFFFFFFF'}}
+    sheet.getRow(3).fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF3979A5'}}
+    labels.forEach((_,index)=>{sheet.getColumn(index+1).width=index===0?32:36})
+    for(let index=labels.length+1;index<=labels.length+regions.length+1;index++)sheet.getColumn(index).width=18
+    sheet.getColumn(labels.length+regions.length+1).font={bold:true}
+  }
+  return workbook
+}
 const noteHash=value=>crypto.createHash('sha256').update(String(value||'').trim()).digest('hex')
 const key=value=>normalizeSite(value).replace(/[^A-Z0-9]/g,'')
 const scalar=value=>value&&typeof value==='object'?('result' in value?value.result:'text' in value?value.text:'richText' in value?value.richText.map(x=>x.text).join(''):value):value

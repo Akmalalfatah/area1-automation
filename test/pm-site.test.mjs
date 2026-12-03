@@ -2,7 +2,23 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import ExcelJS from 'exceljs'
 import fs from 'node:fs/promises'
-import {analyzeSite,listSites,scheduleLabel,validateEvaluation,siteData,saveEvaluation,normalizeSite,sourceDate} from '../server/pm-site.js'
+import {analyzeSite,listSites,scheduleLabel,validateEvaluation,siteData,saveEvaluation,normalizeSite,sourceDate,buildPunchlistSummaryWorkbook} from '../server/pm-site.js'
+
+test('Punchlist Excel contains three infographics above all summary tables',async()=>{
+  const summary={month:'2026-12',regions:['R01_Sumbagut'],status_by_regional:[{status:'Ada Temuan',R01_Sumbagut:3,total:3},{status:'Notes Kosong',R01_Sumbagut:1,total:1}],category_counts:[{category:'Power',R01_Sumbagut:2,total:2},{category:'Environment',R01_Sumbagut:1,total:1}],subcategory_counts:[{category:'Power',subcategory:'Battery',R01_Sumbagut:2,total:2},{category:'Environment',subcategory:'AC',R01_Sumbagut:1,total:1}]}
+  const image=`data:image/png;base64,${(await fs.readFile(new URL('../web/static/logo-triple-e.png',import.meta.url))).toString('base64')}`
+  const buffer=await buildPunchlistSummaryWorkbook(summary,'punchlist_l0',[image,image,image]).xlsx.writeBuffer()
+  const opened=new ExcelJS.Workbook();await opened.xlsx.load(buffer)
+  assert.deepEqual(opened.worksheets.map(sheet=>sheet.name),['Ringkasan','Status Notes','Per Kategori','Per Sub Kategori'])
+  assert.equal(opened.getWorksheet('Ringkasan').getImages().length,3)
+  assert.equal(opened.getWorksheet('Ringkasan').getCell('A29').value,'STATUS NOTES')
+  assert.equal(opened.getWorksheet('Ringkasan').getCell('A35').value,'PER KATEGORI')
+  assert.equal(opened.getWorksheet('Ringkasan').getCell('A41').value,'PER SUB KATEGORI')
+  assert.equal(opened.getWorksheet('Ringkasan').getCell('B44').value,'AC')
+  assert.deepEqual(opened.worksheets.slice(1).map(sheet=>sheet.rowCount),[5,5,5])
+  assert.equal(opened.getWorksheet('Per Kategori').getCell('A5').value,'Environment')
+  assert.equal(opened.getWorksheet('Per Sub Kategori').getCell('B5').value,'AC')
+})
 import {parsePreventiveWorkbook,buildPreventiveDashboard} from '../server/preventive.js'
 import {databaseEnabled,getPool,savePreventiveUpload,loadPreventiveRows} from '../server/db.js'
 

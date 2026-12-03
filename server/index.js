@@ -13,7 +13,7 @@ import {databaseEnabled, deleteHistory, initDb, latestPreventiveUpload, listHist
 import {buildAnalysis, buildMttrMetrics, createRun, dashboardPayload, generateReport, loadDataset, loadState, MTTR_TARGETS_BY_COMPONENT, parseKpiCategoryExport, processRun, saveState, uploadAndProcess, uploadTicketMttrSummary, ValidationError} from './services.js'
 import {buildPreventiveDashboard, parsePreventiveWorkbook} from './preventive.js'
 import {patchTemplate} from './export-xlsx.js'
-import {siteData,siteDataForUploadMonth,listSites,listPunchlistSites,classifyOtherPunchlistNotes,savePunchlistManualClassification,savePunchlistNote,analyzeSite,parseSiteSource,saveSiteSource,saveEvaluation} from './pm-site.js'
+import {siteData,siteDataForUploadMonth,listSites,listPunchlistSites,buildPunchlistSummaryWorkbook,classifyOtherPunchlistNotes,savePunchlistManualClassification,savePunchlistNote,analyzeSite,parseSiteSource,saveSiteSource,saveEvaluation} from './pm-site.js'
 import {workOrderKey} from './preventive.js'
 import {gensetData,analyzeGenset,saveGensetEvaluation,enrichGensetSource} from './pm-genset.js'
 import {preventiveUploadHistory,applicationUploadHistory} from './db.js'
@@ -36,7 +36,7 @@ const evidenceUpload=multer({
 })
 // API clients do not send compressed JSON. Reject encoded request bodies before
 // body-parser can create a decompression stream.
-app.use(express.json({limit:'1mb',inflate:false}))
+app.use(express.json({limit:'5mb',inflate:false}))
 // Static assets are versioned in index.html/app.js. no-cache prevents a proxy
 // from pairing a freshly deployed app.js with an older CSS or PM module.
 app.use('/static',express.static(`${WEB_DIR}/static`,{etag:true,maxAge:0,setHeaders(res){res.setHeader('Cache-Control','no-cache, max-age=0, must-revalidate')}}))
@@ -247,6 +247,27 @@ app.put('/api/pm-genset/evaluation',asyncHandler(async(req,res)=>{const data=awa
 
 app.get('/api/pm-site',asyncHandler(async(req,res)=>res.json(listSites(await preventiveSourceData(req.query,{includePunchlist:true}),req.query))))
 app.get('/api/punchlist',asyncHandler(async(req,res)=>{const data=await punchlistSourceData(req.query),payload=await listPunchlistSites(data,req.query),auto_classification=queuePunchlistAutoClassification(req.query,undefined,data);res.json({...payload,auto_classification})}))
+app.get('/api/punchlist/export.xlsx',asyncHandler(async(req,res)=>{
+  const data=await punchlistSourceData(req.query),payload=await listPunchlistSites(data,req.query)
+  const level=req.query.level==='review_l1'?'review_l1':'punchlist_l0'
+  const summary=level==='review_l1'?payload.summary:payload.l0_summary
+  const workbook=buildPunchlistSummaryWorkbook(summary,level)
+  const buffer=await workbook.xlsx.writeBuffer()
+  const period=String(summary.month||payload.selected_month||'periode-aktif').replace(/[^0-9-]/g,'')
+  res.set({'content-type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','content-disposition':`attachment; filename="PM-Punchlist-${level}-${period}.xlsx"`})
+  res.send(Buffer.from(buffer))
+}))
+app.post('/api/punchlist/export.xlsx',asyncHandler(async(req,res)=>{
+  const filters=req.body?.filters||{},images=req.body?.images
+  if(!Array.isArray(images)||images.length!==3||images.some(image=>typeof image!=='string'||!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(image)||image.length>1500000))throw new HttpError(422,'Tiga gambar infografik diperlukan untuk ekspor Excel.')
+  const data=await punchlistSourceData(filters),payload=await listPunchlistSites(data,filters)
+  const level=filters.level==='review_l1'?'review_l1':'punchlist_l0'
+  const summary=level==='review_l1'?payload.summary:payload.l0_summary
+  const buffer=await buildPunchlistSummaryWorkbook(summary,level,images).xlsx.writeBuffer()
+  const period=String(summary.month||payload.selected_month||'periode-aktif').replace(/[^0-9-]/g,'')
+  res.set({'content-type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','content-disposition':`attachment; filename="PM-Punchlist-${level}-${period}.xlsx"`})
+  res.send(Buffer.from(buffer))
+}))
 app.post('/api/punchlist/classify-others',asyncHandler(async(req,res)=>res.json(await classifyOtherPunchlistNotes(await punchlistSourceData(req.body||{}),req.body||{},req.body?.limit))))
 app.put('/api/punchlist/classification',asyncHandler(async(req,res)=>res.json(await savePunchlistManualClassification(await punchlistSourceData(req.body||{}),req.body||{}))))
 app.put('/api/punchlist/:siteId',asyncHandler(async(req,res)=>{const saved=await savePunchlistNote(req.params.siteId,req.body);queuePunchlistAutoClassification(req.body||{},['review_l1']);res.json(saved)}))

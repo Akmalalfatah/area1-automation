@@ -729,10 +729,43 @@ function drawWrappedText(context, text, x, y, maxWidth, lineHeight) {
   lines.forEach((item, index) => context.fillText(item, x, start + index * lineHeight));
 }
 async function captureElementToBlob(element) {
-  if (!element) throw new Error("Tabel KPI belum tersedia.");
+  if (!element) throw new Error("Area gambar belum tersedia.");
   const table = element.querySelector("table");
   const viewport = element.querySelector(".kpi-scrollbar");
-  if (!table || !viewport) throw new Error("Isi tabel KPI belum tersedia.");
+  if (!table || !viewport) {
+    const rect = element.getBoundingClientRect();
+    const width = Math.ceil(Math.max(element.scrollWidth, rect.width));
+    const height = Math.ceil(Math.max(element.scrollHeight, rect.height));
+    if (!width || !height) throw new Error("Area gambar belum siap.");
+    const clone = element.cloneNode(true);
+    const originalNodes = [element, ...element.querySelectorAll("*")];
+    const clonedNodes = [clone, ...clone.querySelectorAll("*")];
+    originalNodes.forEach((node, index) => {
+      const style = getComputedStyle(node);
+      clonedNodes[index].setAttribute("style", Array.from(style).map(name => `${name}:${style.getPropertyValue(name)};`).join(""));
+    });
+    const wrapper = document.createElement("div");
+    wrapper.setAttribute("xmlns", "http://www.w3.org/1999/xhtml");
+    wrapper.style.width = `${width}px`;
+    wrapper.style.height = `${height}px`;
+    wrapper.appendChild(clone);
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><foreignObject width="100%" height="100%">${new XMLSerializer().serializeToString(wrapper)}</foreignObject></svg>`;
+    const image = new Image();
+    image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+    await image.decode();
+    const scale = Math.min(2, 16000 / Math.max(width, height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.ceil(width * scale);
+    canvas.height = Math.ceil(height * scale);
+    const context = canvas.getContext("2d");
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.scale(scale, scale);
+    context.drawImage(image, 0, 0);
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+    if (!blob) throw new Error("Gambar tidak dapat dibuat.");
+    return blob;
+  }
   const previousLeft = viewport.scrollLeft, previousTop = viewport.scrollTop;
   viewport.scrollLeft = 0;
   viewport.scrollTop = 0;
