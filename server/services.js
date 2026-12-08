@@ -131,6 +131,43 @@ function parseSomsaL0Components(matrix,headers){
   return{kind:'kpi_category_export',input_format:'somsa_l0_components',row_count:rows.length,periods:[...new Set(rows.map(row=>row.period))],rows}
 }
 
+const SON_L1_COMPONENTS=['A_1','A_2','A_3','A_4','A_5','A_6','B_1','B_2.1','B_2.2','B_2.3','B_3','B_4.1','B_4.2','B_5.1','B_5.2']
+function parseSonL1Components(matrix,headers){
+  const groups=new Map()
+  for(let index=1;index<matrix.length;index++){
+    const row=matrix[index],read=key=>row[headers[key]],uploadedNop=normalizeNop(read('nop')).replace(/^NOP\s+/,'')
+    const name=NOP_ORDER.find(item=>normalizeNop(item).replace(/^NOP\s+/,'')===uploadedNop)
+    if(!name)continue
+    const component=String(read('no')??'').trim().replace(',','.')
+    if(!component||/^total/i.test(component))continue
+    const rowNumber=index+1,month=Number(read('month')),year=Number(read('year'))
+    if(!Number.isInteger(month)||month<1||month>12||!Number.isInteger(year)||year<2000||year>9999)throw new ValidationError(`Periode Month/Year SON L1 tidak valid pada baris ${rowNumber}.`)
+    if(String(read('regional')??'').trim()!==NOP_TO_REGION[name])throw new ValidationError(`Regional SON L1 tidak sesuai untuk ${name} pada baris ${rowNumber}.`)
+    const key=sourceKey(read('group'),component)
+    if(!SON_L1_COMPONENTS.includes(key))continue
+    const raw=read('skor kpi'),score=Number(raw)
+    if(raw===null||raw===undefined||String(raw).trim()===''||!Number.isFinite(score)||score<0)throw new ValidationError(`Skor KPI SON L1 tidak valid pada baris ${rowNumber} (${name}, No ${component}).`)
+    const period=`${year}-${String(month).padStart(2,'0')}`,groupKey=`${period}|${name}`
+    if(!groups.has(groupKey))groups.set(groupKey,{name,region:NOP_TO_REGION[name],period,components:new Map()})
+    const item=groups.get(groupKey)
+    if(item.components.has(key))throw new ValidationError(`Komponen SON L1 berulang: ${name}, ${period}, No ${component}. Data tidak dijumlahkan dua kali.`)
+    item.components.set(key,score)
+  }
+  const rows=[]
+  for(const item of groups.values()){
+    const missing=SON_L1_COMPONENTS.filter(key=>!item.components.has(key))
+    if(missing.length)throw new ValidationError(`Komponen SON L1 belum lengkap untuk ${item.name}, ${item.period}: ${missing.join(', ')}.`)
+    const a=SON_L1_COMPONENTS.filter(key=>key.startsWith('A_')).reduce((sum,key)=>sum+item.components.get(key),0)
+    const b=SON_L1_COMPONENTS.filter(key=>key.startsWith('B_')).reduce((sum,key)=>sum+item.components.get(key),0)
+    const score=Math.round((a*.35+b*.65)*1e10)/1e10,code=category(score)
+    if(!code)throw new ValidationError(`Total Skor KPI SON L1 di luar rentang 0–100 untuk ${item.name}, ${item.period}: ${score}.`)
+    rows.push({name:item.name,region:item.region,period:item.period,son_l1_category:CATEGORY_NAMES[code],somsa_l0_category:'',son_l1_score:score})
+  }
+  rows.sort((a,b)=>a.period.localeCompare(b.period)||a.name.localeCompare(b.name))
+  if(!rows.length)throw new ValidationError('Tidak ada skor SON L1 untuk R01, R02, dan R10 pada file ini.')
+  return{kind:'kpi_category_export',input_format:'son_l1_components',row_count:rows.length,periods:[...new Set(rows.map(row=>row.period))],rows}
+}
+
 export async function parseKpiCategoryExport(buffer){
   const workbook=await workbookFrom(buffer),sheet=workbook.worksheets[0]
   if(!sheet)throw new ValidationError('File KPI Category tidak memiliki sheet data.')
@@ -142,7 +179,13 @@ export async function parseKpiCategoryExport(buffer){
   // untuk mempertahankan histori yang sudah tersedia.
   const somsaHeader=['somsa l0 score category','somsal 0 score category','somsa l 0 score category'].find(key=>headers[key]!==undefined)
   const sonHeader=['son l1 score category','sonl 1 score category','son l 1 score category'].find(key=>headers[key]!==undefined)
-  if(!somsaHeader&&['regional','nop','month','year','no','group','skor kpi'].every(key=>headers[key]!==undefined))return parseSomsaL0Components(matrix,headers)
+  if(!somsaHeader&&['regional','nop','month','year','no','group','skor kpi'].every(key=>headers[key]!==undefined)){
+    const hasSonL1Rows=matrix.slice(1).some(row=>{
+      const group=String(row[headers.group]??'').trim()
+      return /^B(?:\.|\s|$)/i.test(group)&&SON_L1_COMPONENTS.includes(sourceKey(group,row[headers.no]))
+    })
+    return hasSonL1Rows?parseSonL1Components(matrix,headers):parseSomsaL0Components(matrix,headers)
+  }
   const missing=['nop','period'].filter(key=>headers[key]===undefined)
   if(!somsaHeader)missing.push('SOMSA L0 Score Category')
   if(missing.length)throw new ValidationError(`Kolom KPI Category tidak lengkap: ${missing.join(', ')}.`)

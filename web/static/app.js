@@ -542,7 +542,7 @@ class MasterSiteUploadSection extends React.Component {
   render() {
     const h=React.createElement,s=this.state,draft=s.drafts[s.kind]||{};
     const groups=[
-      {name:'KPI',items:[['ekpi','eKPI Automation'],['kpi_category','SOMSA L0'],['kpi_b13_r01','KPIData B.1–B.3 R01'],['kpi_b13_r02','KPIData B.1–B.3 R02'],['kpi_b13_r10','KPIData B.1–B.3 R10']]},
+      {name:'KPI',items:[['ekpi','eKPI Automation'],['kpi_category','SON L1 / SOMSA L0'],['kpi_b13_r01','KPIData B.1–B.3 R01'],['kpi_b13_r02','KPIData B.1–B.3 R02'],['kpi_b13_r10','KPIData B.1–B.3 R10']]},
       {name:'Preventive Management',items:[['dashboard','PM Punchlist'],['genset','PM Genset'],['site','PM Site']]},
       {name:'Referensi & Ticket',items:[['master','Master Site'],['ggr','GGR'],['inap','Ticket INAP'],['swfm','Ticket SWFM']]}
     ];
@@ -562,7 +562,7 @@ class MasterSiteUploadSection extends React.Component {
     const dateChange=event=>{if(event.target.value!==(this.state.drafts[this.state.kind]?.date||''))this.setDraft({date:event.target.value});};
     const dateField=h('label',{className:'source-date-field'},h('span',{className:'source-control-label'},'TANGGAL DATA'),h('input',{type:'date',className:'control','aria-label':'Tanggal data upload '+label,value:draft.date||'',disabled:s.busy,onInput:dateChange,onChange:dateChange}));
     const period=s.kind==='ekpi'?h('label',{className:'source-period-field'},h('span',{className:'source-control-label'},'JENIS PERIODE KPI'),h('select',{className:'control','aria-label':'Jenis periode KPI',value:draft.reportingType||'current',disabled:s.busy,onChange:event=>{const reportingType=event.target.value;this.setDraft({reportingType,date:reportingType==='closing_previous_month'?todayIso():draft.file?inferDateFromFilename(draft.file.name):draft.date});}},h('option',{value:'current'},'Bulan berjalan'),h('option',{value:'closing_previous_month'},'Closing bulan sebelumnya (H+1 tanpa batas)'))):null;
-    const note=s.kind==='kpi_category'?'Menerima KPIData_SOMSAL0 atau histori kategori bulanan. Histori bulan lain tetap tersimpan; SON L1 tetap mengikuti KPI Table eKPI.':s.kind==='ekpi'&&draft.reportingType==='closing_previous_month'?'Periode file Closing harus bulan sebelumnya. Tanggal data otomatis memakai hari ini dan dapat diubah untuk data historis.':null;
+    const note=s.kind==='kpi_category'?'Menerima KPIData_SONL1 dan KPIData_SOMSAL0; file raw dapat memuat beberapa bulan sekaligus. Histori bulan lain tetap tersimpan.':s.kind==='ekpi'&&draft.reportingType==='closing_previous_month'?'Periode file Closing harus bulan sebelumnya. Tanggal data otomatis memakai hari ini dan dapat diubah untuk data historis.':null;
     const panel=h('div',{className:'source-upload-panel',id:'source-upload-panel',role:'tabpanel','aria-labelledby':'source-tab-'+s.kind},
       h('div',{className:'source-panel-heading'},h('div',null,h('p',{className:'source-overline'},'UPLOAD FILE'),h('h3',null,label)),h(UploadHistoryButton,{key:s.kind,page:s.kind,label,showLabel:true})),
       h('div',{className:'source-last-file'},h('span',{className:'source-last-icon'},svg('file',21)),h('div',null,h('span',{className:'source-control-label'},'FILE TERAKHIR'),h('strong',{title:latest?.filename||''},latest?.filename||'Belum ada file tersimpan'),h('small',null,latest?'Terakhir upload: '+dateLabel(latest.upload_date):'Pilih file pertama untuk jenis data ini.')),h('span',{className:'source-availability'+(latest?' is-available':'')},latest?'Tersedia':'Belum upload')),

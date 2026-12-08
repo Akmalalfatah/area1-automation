@@ -7,6 +7,8 @@ import {mergeKpiCategoryDatasets} from '../server/db.js'
 const components=['1.1','1.2','1.3','1.4','1.5','1.6','1.7','1.8','2.1','2.2','2.3','3','4.1','4.2','5.1','5.2','6']
 function rawSheet(){const workbook=new ExcelJS.Workbook(),sheet=workbook.addWorksheet('Sheet1');sheet.addRow(['Area','Regional','NOP','Month','Year','No','Group','Ruang Lingkup','Target','Bobot','Total','Pencapaian / Kejadian','Skor Pencapaian','Skor KPI']);return{workbook,sheet}}
 function addNop(sheet,{name='NOP MEDAN',region='R01_Sumbagut',month=11,year=2026,score=85}={}){components.forEach((component,index)=>sheet.addRow(['Area1',region,name,month,year,component,'A. Activity Preventive Maintenance Asset & Variable Activity Site','Component',0,0,0,0,0,index?0:score]));}
+const sonComponents=[['A','1'],['A','2'],['A','3'],['A','4'],['A','5'],['A','6'],['B','1'],['B','2.1'],['B','2.2'],['B','2.3'],['B','3'],['B','4.1'],['B','4.2'],['B','5.1'],['B','5.2']]
+function addSonNop(sheet,{name='NOP MEDAN',region='R01_Sumbagut',month=11,year=2026}={}){sonComponents.forEach(([group,component])=>sheet.addRow(['Area1',region,name,month,year,component,`${group}. KPI Component`,'Component',0,0,0,0,0,component==='1'?85:0]));}
 
 test('SOMSA L0 upload works without a SON L1 column and accepts the actual field name',async()=>{
   const workbook=new ExcelJS.Workbook()
@@ -35,6 +37,14 @@ test('raw SOMSA L0 accepts 17 component rows and derives period from Month/Year'
   const {workbook,sheet}=rawSheet();addNop(sheet,{score:57.6671});addNop(sheet,{name:'NOP JAMBI',region:'R02_Sumbagsel',month:12,score:95});
   const parsed=await parseKpiCategoryExport(await workbook.xlsx.writeBuffer());assert.equal(parsed.row_count,2);assert.deepEqual(parsed.periods,['2026-11','2026-12']);
   assert.equal(parsed.rows[0].somsa_l0_score,57.6671);assert.equal(parsed.rows[0].somsa_l0_category,'Kurang');assert.equal(parsed.rows[0].son_l1_category,'');assert.equal(parsed.rows[1].somsa_l0_category,'Istimewa');
+})
+test('raw SON L1 combines multiple months and classifies a weighted score of 85 as Baik',async()=>{
+  const {workbook,sheet}=rawSheet()
+  for(const month of [9,10,11,12])addSonNop(sheet,{month})
+  const parsed=await parseKpiCategoryExport(await workbook.xlsx.writeBuffer())
+  assert.equal(parsed.row_count,4)
+  assert.deepEqual(parsed.periods,['2026-09','2026-10','2026-11','2026-12'])
+  assert.ok(parsed.rows.every(row=>row.son_l1_category==='Baik'&&row.son_l1_score===85))
 })
 test('raw score categories use source totals across all five category boundaries',async()=>{
   for(const [score,expected] of [[0,'Kurang'],[79.9999,'Kurang'],[80,'Cukup'],[84.9999,'Cukup'],[85,'Baik'],[89.9999,'Baik'],[90,'Baik Sekali'],[94.9999,'Baik Sekali'],[95,'Istimewa'],[100,'Istimewa']]){
