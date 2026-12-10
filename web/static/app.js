@@ -568,7 +568,7 @@ class MasterSiteUploadSection extends React.Component {
       h('div',{className:'source-last-file'},h('span',{className:'source-last-icon'},svg('file',21)),h('div',null,h('span',{className:'source-control-label'},'FILE TERAKHIR'),h('strong',{title:latest?.filename||''},latest?.filename||'Belum ada file tersimpan'),h('small',null,latest?'Terakhir upload: '+dateLabel(latest.upload_date):'Pilih file pertama untuk jenis data ini.')),h('span',{className:'source-availability'+(latest?' is-available':'')},latest?'Tersedia':'Belum upload')),
       h('div',{className:'source-upload-form'},picker,h('div',{className:'source-fields-row'},dateField,period),note?h('p',{className:'source-upload-note'},note):null,
         s.error?h('p',{role:'alert',className:'source-upload-error'},s.error):null,
-        h('div',{className:'source-submit-row'},h('p',null,'Format .xlsx · Maksimal 25 MB'),h('button',{type:'button',className:'btn-primary',disabled:!draft.file||!draft.date||s.busy,onClick:this.upload},svg('upload',17),s.busy?'Mengunggah…':'Upload File'))),
+        h('div',{className:'source-submit-row'},h('p',null,'Format .xlsx · Maksimal 150 MB'),h('button',{type:'button',className:'btn-primary',disabled:!draft.file||!draft.date||s.busy,onClick:this.upload},svg('upload',17),s.busy?'Mengunggah…':'Upload File'))),
       s.message?h('p',{role:'status',className:'source-upload-success'},svg('check',17),s.message):null);
     const available=s.items.filter(item=>item.latest).length;
     const freshness=h('details',{className:'corporate-panel data-freshness'},

@@ -6,7 +6,8 @@ test('monthRange returns consecutive months ending at the selected month',()=>{
   assert.deepEqual(monthRange('2026-02',3),['2025-12','2026-01','2026-02'])
   assert.equal(nextMonth('2026-12'),'2027-01')
   assert.throws(()=>monthRange('2026-13',3),error=>error.status===400)
-  assert.throws(()=>monthRange('2026-01',7),error=>error.status===400)
+  assert.equal(monthRange('2026-11',11)[0],'2026-01')
+  assert.throws(()=>monthRange('2026-01',13),error=>error.status===400)
 })
 
 test('regionalB1Month pools tickets per regional and prefers KPIData per NOP',()=>{

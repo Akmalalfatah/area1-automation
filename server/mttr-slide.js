@@ -10,7 +10,7 @@ const nopKey=value=>String(value||'').toUpperCase().replace(/^NOP\s+/,'').replac
 export function monthRange(end,count){
   if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(String(end||'')))throw Object.assign(new Error('Bulan akhir slide harus berformat YYYY-MM.'),{status:400})
   const total=Number(count||3)
-  if(!Number.isInteger(total)||total<1||total>6)throw Object.assign(new Error('Jumlah bulan slide harus 1 sampai 6.'),{status:400})
+  if(!Number.isInteger(total)||total<1||total>12)throw Object.assign(new Error('Jumlah bulan slide harus 1 sampai 12.'),{status:400})
   const [year,month]=end.split('-').map(Number)
   return Array.from({length:total},(_,index)=>{const date=new Date(Date.UTC(year,month-1-(total-1-index),1));return date.toISOString().slice(0,7)})
 }
