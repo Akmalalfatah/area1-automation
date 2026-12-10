@@ -89,12 +89,31 @@ test('regional NOP options exclude other regions and an obsolete NOP cannot sile
   const invalid=await p.productivityRegion('R01_Sumbagut',{date:'2026-09-14',nop:'JAMBI'});assert.equal(invalid.nop,'');assert.deepEqual(invalid.summary,r01.summary);
   const medan=await p.productivityRegion('R01_Sumbagut',{date:'2026-09-14',nop:'MEDAN'});assert.equal(medan.nop,'MEDAN');assert.ok(medan.pics.every(pic=>pic.nops.includes('MEDAN')));assert.ok(medan.pics.length<=50);
 });
-test('summary has three filters, regional view adds NOP, and ticket detail has no filters',async()=>{
+test('filters use a date range at every list level, drill-down replaces the NOP dropdown, and ticket detail has no filters',async()=>{
   const sandbox={React:{Component:class {},createElement:(type,props,...children)=>({type,props:{...props,children}})},window:{},location:{search:'?nop=JAMBI'},URLSearchParams};
   vm.runInNewContext(await fs.readFile(new URL('../web/static/productivity.js',import.meta.url),'utf8'),sandbox);
   const page=new sandbox.window.ProductivityWorkspace({}),nodes=[];
   const walk=node=>{if(Array.isArray(node)){node.forEach(walk);return;}if(node&&typeof node==='object'){nodes.push(node);walk(node.props?.children);}};
-  walk(page.renderFilters());assert.equal(page.state.nop,'');assert.deepEqual(nodes.filter(x=>x.type==='label').map(x=>x.props.children[0].props.children[0]),['Tanggal','Jenis PIC','Search']);
-  page.state.regional='R01_Sumbagut';page.state.meta={regional:'R01_Sumbagut',nops:['MEDAN']};nodes.length=0;walk(page.renderFilters());assert.equal(nodes.filter(x=>x.type==='label').length,4);assert.equal(nodes.find(x=>x.type==='select').props['aria-label'],'NOP Productivity');
+  walk(page.renderFilters());assert.equal(page.state.nop,'');const labels=()=>nodes.filter(x=>x.type==='label').map(x=>x.props.children[0].props.children[0]);assert.deepEqual(labels(),['Date From','Date To','Jenis PIC','Search']);
+  page.state.regional='R01_Sumbagut';page.state.meta={regional:'R01_Sumbagut',nops:['MEDAN']};nodes.length=0;walk(page.renderFilters());assert.deepEqual(labels(),['Date From','Date To','Jenis PIC','Search']);assert.equal(page.level(),'regional');
+  page.state.nop='MEDAN';assert.equal(page.level(),'nop');
   page.state.picId='test';assert.equal(page.renderFilters(),null);nodes.length=0;walk(page.renderTickets({pic:{pic:'Test',regional:'R01_Sumbagut',nops:['MEDAN'],role:'TS'},tickets:[],pagination:null}));assert.equal(nodes.filter(x=>x.type==='input'||x.type==='select').length,0);
+});
+test('date range sums activity across days and drill-down exposes NOP and PIC levels',async()=>{
+  const day=await p.productivitySummary({date:'2026-09-14'}),range=await p.productivitySummary({date_from:'2026-09-13',date_to:'2026-09-14'}),prev=await p.productivitySummary({date:'2026-09-13'});
+  assert.equal(range.date_from,'2026-09-13');assert.equal(range.date_to,'2026-09-14');assert.equal(range.total.take_over,day.total.take_over+prev.total.take_over);
+  await assert.rejects(()=>p.productivitySummary({date_from:'2026-09-14',date_to:'2026-09-01'}),{status:422});
+  await assert.rejects(()=>p.productivitySummary({date_from:'2026-01-01',date_to:'2026-09-01'}),{status:422});
+  const region=await p.productivityRegion('R01_Sumbagut',{date_from:'2026-09-01',date_to:'2026-09-14'});
+  assert.ok(region.nop_summary.length>0);assert.equal(region.nop_summary.reduce((a,r)=>a+r.take_over,0),region.summary.take_over);
+  const nop=region.nop_summary[0].nop,pics=await p.productivityRegion('R01_Sumbagut',{date_from:'2026-09-01',date_to:'2026-09-14',nop});
+  assert.equal(pics.nop,nop);assert.equal(pics.pics.reduce((a,r)=>a+r.take_over,0)<=region.nop_summary[0].take_over,true);
+});
+test('Excel export has Regional, NOP and PIC sections in hierarchy order',async()=>{
+  const {book,filename}=await p.productivityWorkbook({date_from:'2026-09-01',date_to:'2026-09-14'}),sheet=book.worksheets[0],titles=[];
+  sheet.eachRow(row=>{const v=row.getCell(1).value;if(typeof v==='string'&&/^\d\. /.test(v))titles.push(v)});
+  assert.deepEqual(titles,['1. RINGKASAN PER REGIONAL','2. RINGKASAN PER NOP (Regional > NOP)','3. DETAIL PIC (Regional > NOP > PIC)']);
+  assert.equal(filename,'Productivity-PIC_2026-09-01_2026-09-14.xlsx');
+  const scoped=await p.productivityHierarchy({date_from:'2026-09-01',date_to:'2026-09-14',regional:'R02_Sumbagsel',nop:'JAMBI'});
+  assert.deepEqual(scoped.regions.map(r=>r.regional),['R02_Sumbagsel']);assert.ok(scoped.nops.every(r=>r.nop==='JAMBI'));assert.ok(scoped.pics.every(r=>r.nop==='JAMBI'));
 });

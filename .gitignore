@@ -5,3 +5,4 @@ data/runs/*
 !data/runs/.gitkeep
 server/node_modules/
 
+*.log

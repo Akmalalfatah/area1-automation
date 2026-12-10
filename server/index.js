@@ -1,5 +1,5 @@
 import {enrichDashboardReview} from './dashboard-review.js'
-import {productivitySummary,productivityRegion,productivityTickets,productivityRoster,saveProductivityPics} from './productivity.js'
+import {productivitySummary,productivityRegion,productivityTickets,productivityRoster,saveProductivityPics,productivityHierarchy,productivityWorkbook} from './productivity.js'
 import {enrichWorkConditions} from './work-condition.js'
 import {freshnessTypes,buildFreshness} from './data-freshness.js'
 import express from 'express'
@@ -10,7 +10,7 @@ import path from 'node:path'
 import {BOOK1_START_COLUMNS, DEFAULT_REPORT_PROMPT, NOP_ORDER, REGION_NOPS, ROW_DEFINITIONS} from './constants.js'
 import {DATA_DIR, RUNS_DIR, SERVER_DIR, TEMPLATE_PATH, WEB_DIR} from './config.js'
 import {databaseEnabled, deleteHistory, initDb, latestPreventiveUpload, listHistory, loadKpiCategoryExport, loadPreviousHistoryDataset, loadPreventiveRows, preventiveAvailablePeriods, saveKpiCategoryExport, savePreventiveUpload} from './db.js'
-import {buildAnalysis, buildMttrMetrics, createRun, dashboardPayload, generateReport, loadDataset, loadState, MTTR_TARGETS_BY_COMPONENT, parseKpiCategoryExport, processRun, saveState, uploadAndProcess, uploadTicketMttrSummary, ValidationError} from './services.js'
+import {assertRunId, buildAnalysis, buildMttrMetrics, createRun, MTTR_TARGETS, dashboardPayload, generateReport, loadDataset, loadState, MTTR_TARGETS_BY_COMPONENT, parseKpiCategoryExport, processRun, saveState, uploadAndProcess, uploadTicketMttrSummary, ValidationError} from './services.js'
 import {buildPreventiveDashboard, parsePreventiveWorkbook} from './preventive.js'
 import {patchTemplate} from './export-xlsx.js'
 import {siteData,siteDataForUploadMonth,listSites,listPunchlistSites,buildPunchlistSummaryWorkbook,classifyOtherPunchlistNotes,savePunchlistManualClassification,savePunchlistNote,analyzeSite,parseSiteSource,saveSiteSource,saveEvaluation} from './pm-site.js'
@@ -18,6 +18,7 @@ import {workOrderKey} from './preventive.js'
 import {gensetData,analyzeGenset,saveGensetEvaluation,enrichGensetSource} from './pm-genset.js'
 import {preventiveUploadHistory,applicationUploadHistory} from './db.js'
 import {buildKpiB13Summaries,parseKpiB13} from './kpi-b13.js'
+import {hasB1Data,monthRange,nextMonth,regionalB1Month,SLIDE_SEVERITIES} from './mttr-slide.js'
 import {rcaDashboard,rcaSnapshots,rcaTemplate,syncRcaGoogle} from './rca.js'
 import {improvementDashboard,updateImprovement,revertImprovementEdit,approveImprovement,importActivityProgressCsv,addImprovementEvidence,removeImprovementEvidence} from './improvement-sumbagsel.js'
 
@@ -34,6 +35,24 @@ const evidenceUpload=multer({
   limits:{fileSize:8*1024*1024,files:50},
   fileFilter:synchronousUploadFilter
 })
+// Hostinger serves the app behind a reverse proxy; trust one hop so req.ip is the
+// visitor's address. Override with TRUST_PROXY (e.g. "false") when needed.
+app.set('trust proxy',process.env.TRUST_PROXY===undefined?1:(/^\d+$/.test(process.env.TRUST_PROXY)?Number(process.env.TRUST_PROXY):!['0','false','no'].includes(process.env.TRUST_PROXY.toLowerCase())))
+// Small in-memory per-IP limiter for endpoints that spend Gemini quota or call
+// external services. The site has no login, so this caps abuse of those calls.
+function rateLimit({windowMs,max,message}){
+  const hits=new Map()
+  setInterval(()=>{const now=Date.now();for(const [key,entry] of hits)if(entry.reset<=now)hits.delete(key)},windowMs).unref()
+  return (req,res,next)=>{
+    const now=Date.now(),key=req.ip||req.socket?.remoteAddress||'unknown'
+    let entry=hits.get(key)
+    if(!entry||entry.reset<=now){entry={count:0,reset:now+windowMs};hits.set(key,entry)}
+    entry.count+=1
+    if(entry.count>max){res.setHeader('Retry-After',String(Math.ceil((entry.reset-now)/1000)));return res.status(429).json({detail:message})}
+    next()
+  }
+}
+const externalCallLimit=rateLimit({windowMs:60*1000,max:Number(process.env.AI_RATE_LIMIT_PER_MINUTE||15),message:'Terlalu banyak permintaan. Coba lagi dalam satu menit.'})
 // API clients do not send compressed JSON. Reject encoded request bodies before
 // body-parser can create a decompression stream.
 app.use(express.json({limit:'5mb',inflate:false}))
@@ -47,12 +66,14 @@ app.get('/api/health',(_req,res)=>res.json({status:'ok',runtime:'node'}))
 app.get('/api/productivity/summary',asyncHandler(async(req,res)=>{res.setHeader('Cache-Control','no-store');res.json(await productivitySummary(req.query))}))
 app.get('/api/productivity/regions/:regional',asyncHandler(async(req,res)=>{res.setHeader('Cache-Control','no-store');res.json(await productivityRegion(req.params.regional,req.query))}))
 app.get('/api/productivity/tickets',asyncHandler(async(req,res)=>{res.setHeader('Cache-Control','no-store');res.json(await productivityTickets(req.query))}))
+app.get('/api/productivity/hierarchy',asyncHandler(async(req,res)=>{res.setHeader('Cache-Control','no-store');res.json(await productivityHierarchy(req.query))}))
+app.get('/api/productivity/export.xlsx',asyncHandler(async(req,res)=>{const {book,filename}=await productivityWorkbook(req.query),buffer=await book.xlsx.writeBuffer();res.set({'content-type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','content-disposition':`attachment; filename="${filename}"`,'cache-control':'no-store'});res.send(Buffer.from(buffer))}))
 app.get('/api/productivity/pics',asyncHandler(async(req,res)=>{res.setHeader('Cache-Control','no-store');res.json(await productivityRoster(req.query))}))
 app.post('/api/productivity/pics',asyncHandler(async(req,res)=>res.json(await saveProductivityPics(req.body))))
 app.get('/api/config',(_req,res)=>res.json({regions:REGION_NOPS,default_prompt:DEFAULT_REPORT_PROMPT,database_enabled:databaseEnabled}))
 
 app.get('/api/rca/snapshots',asyncHandler(async(_req,res)=>res.json({items:await rcaSnapshots()})))
-app.post('/api/rca/sync',asyncHandler(async(req,res)=>res.json(await syncRcaGoogle({sheetName:req.body?.sheet_name||''}))))
+app.post('/api/rca/sync',externalCallLimit,asyncHandler(async(req,res)=>res.json(await syncRcaGoogle({sheetName:req.body?.sheet_name||''}))))
 app.get('/api/rca/dashboard',asyncHandler(async(req,res)=>res.json(await rcaDashboard(req.query))))
 app.post('/api/rca/template',asyncHandler(async(req,res)=>res.json(await rcaTemplate(req.body||{}))))
 
@@ -78,8 +99,8 @@ app.post('/api/improvement-sumbagsel/:siteId/evidence',evidenceUpload.array('fil
 app.delete('/api/improvement-sumbagsel/:siteId/evidence',asyncHandler(async(req,res)=>{
   const evidence_link=String(req.body?.evidence_link||'')
   const result=await removeImprovementEvidence(req.params.siteId,evidence_link,req.body?.expected_revision)
-  const match=evidence_link.match(/^\/evidence\/improvement\/([^/]+)$/)
-  if(match)await fs.rm(path.join(improvementEvidenceDir,match[1]),{force:true})
+  const match=evidence_link.match(/^\/evidence\/improvement\/([A-Za-z0-9._-]+)$/)
+  if(match&&!/^\.+$/.test(match[1]))await fs.rm(path.join(improvementEvidenceDir,match[1]),{force:true})
   res.json({evidence_items:result.evidence_items,site:result.site})
 }))
 app.get('/api/improvement-sumbagsel/export.xlsx',asyncHandler(async(req,res)=>{
@@ -116,6 +137,20 @@ app.get('/api/runs/:id/dashboard',asyncHandler(async(req,res)=>{
   }
   res.json(payload)
 }))
+app.get('/api/mttr-slide',asyncHandler(async(req,res)=>{
+  const months=monthRange(String(req.query.end||''),req.query.months),snapshots=new Map()
+  const rowsFor=async period=>{if(!snapshots.has(period))snapshots.set(period,siteDataForUploadMonth(period).then(({data})=>({kpiRows:combinedKpiB13Rows(data),swfmItems:swfmB1Items(data)})));return snapshots.get(period)}
+  const result=[]
+  for(const period of months){
+    // Upload closing bulan berikutnya biasanya paling lengkap untuk bulan ini,
+    // jadi snapshot bulan berikutnya dicoba lebih dulu.
+    let chosen=null,chosenFrom=null
+    for(const candidate of [nextMonth(period),period]){const rows=await rowsFor(candidate);if(hasB1Data(rows,period)){chosen=rows;chosenFrom=candidate;break}}
+    result.push({period,snapshot:chosenFrom,regions:chosen?regionalB1Month(chosen,period):null})
+  }
+  res.setHeader('Cache-Control','no-store')
+  res.json({component:'B_1',label:'Restoration Impact Service Incident Alarm',severities:SLIDE_SEVERITIES,targets:MTTR_TARGETS,regions:Object.keys(REGION_NOPS),months:result})
+}))
 app.get('/api/runs/:id/mttr-boosting',asyncHandler(async(req,res)=>{
   const dataset=await loadDataset(RUNS_DIR,req.params.id),period=boostingPeriod(req.query,dataset.date),sourceSnapshot=await siteDataForUploadMonth(period),data=sourceSnapshot.data
   const selected=dataset.nops.filter(item=>(!req.query.region||item.region===req.query.region)&&(!req.query.nop||item.name===req.query.nop)),names=selected.map(item=>item.name)
@@ -130,7 +165,7 @@ app.get('/api/runs/:id/mttr-boosting',asyncHandler(async(req,res)=>{
   res.json({period,available_periods,ticket_summaries:withoutSimulationRows(ticket_summaries),debug:buildBoostingDebug(ticket_summaries),data_window,source:sourceSnapshot.historical?'Snapshot file berdasarkan bulan tanggal upload: KPIData B.1-B.3 dengan fallback Ticket SWFM':'KPIData B.1-B.3 dengan fallback Ticket SWFM'})
 }))
 
-app.post('/api/runs/:id/report',asyncHandler(async(req,res)=>{
+app.post('/api/runs/:id/report',externalCallLimit,asyncHandler(async(req,res)=>{
   const {prompt,region=null,nop=null,category=null,analysis:filteredAnalysis=null}=req.body||{};if(!String(prompt||'').trim())throw new HttpError(422,'Prompt wajib diisi.')
   // Dashboard hasil filter dirangkai di browser dari beberapa snapshot. Gunakan
   // analisis itu saat tersedia agar AI Report konsisten dengan tabel/visual yang
@@ -179,7 +214,7 @@ app.get('/api/data-freshness',asyncHandler(async(_req,res)=>{
   const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Jakarta',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())
   res.json({today,items:buildFreshness(Object.fromEntries(pairs),today),unavailable_sources:failed})
 }))
-app.delete('/api/history',asyncHandler(async(req,res)=>{const ids=[...new Set((req.body?.run_ids||[]).filter(Boolean))];if(!ids.length)throw new HttpError(400,'Pilih minimal satu KPI history.');const deleted=await deleteHistory(ids);await Promise.all(ids.map(id=>fs.rm(`${RUNS_DIR}/${id}`,{recursive:true,force:true})));res.json({deleted})}))
+app.delete('/api/history',asyncHandler(async(req,res)=>{const rawIds=Array.isArray(req.body?.run_ids)?req.body.run_ids:[];const ids=[...new Set(rawIds.filter(Boolean).map(assertRunId))];if(!ids.length)throw new HttpError(400,'Pilih minimal satu KPI history.');const deleted=await deleteHistory(ids);await Promise.all(ids.map(id=>fs.rm(path.join(RUNS_DIR,id),{recursive:true,force:true})));res.json({deleted})}))
 
 app.post('/api/preventive/upload',upload.single('file'),asyncHandler(async(req,res)=>{assertXlsx(req.file);assertDate(req.body.upload_date);const dataset=await parsePreventiveWorkbook(req.file.buffer,req.file.originalname);const page=req.body.upload_page||dataset.maintenance_kind;if(!['dashboard','genset','site'].includes(page))throw new HttpError(422,'Halaman upload tidak valid.');if(page!=='dashboard'&&page!==dataset.maintenance_kind)throw new HttpError(422,'Jenis file tidak sesuai halaman PM.');dataset.upload_page=page;const uploadId=crypto.randomUUID(),replaced=await savePreventiveUpload(uploadId,req.body.upload_date,req.file.originalname,dataset);const dataMonth=String(dataset.data_month||req.body.upload_date||'').slice(0,7);if(page==='site')queuePunchlistAutoClassification({month:dataMonth},['punchlist_l0']);res.json({upload_id:uploadId,upload_date:req.body.upload_date,filename:req.file.originalname,row_count:dataset.row_count,data_month:dataset.data_month,date_start:dataset.date_start,date_end:dataset.date_end,replaced_upload_count:replaced,auto_classification:page==='site'})}))
 app.get('/api/preventive/uploads',asyncHandler(async(req,res)=>res.json({items:await preventiveUploadHistory(req.query.page||'dashboard')})))
@@ -268,7 +303,7 @@ app.post('/api/punchlist/export.xlsx',asyncHandler(async(req,res)=>{
   res.set({'content-type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','content-disposition':`attachment; filename="PM-Punchlist-${level}-${period}.xlsx"`})
   res.send(Buffer.from(buffer))
 }))
-app.post('/api/punchlist/classify-others',asyncHandler(async(req,res)=>res.json(await classifyOtherPunchlistNotes(await punchlistSourceData(req.body||{}),req.body||{},req.body?.limit))))
+app.post('/api/punchlist/classify-others',externalCallLimit,asyncHandler(async(req,res)=>res.json(await classifyOtherPunchlistNotes(await punchlistSourceData(req.body||{}),req.body||{},req.body?.limit))))
 app.put('/api/punchlist/classification',asyncHandler(async(req,res)=>res.json(await savePunchlistManualClassification(await punchlistSourceData(req.body||{}),req.body||{}))))
 app.put('/api/punchlist/:siteId',asyncHandler(async(req,res)=>{const saved=await savePunchlistNote(req.params.siteId,req.body);queuePunchlistAutoClassification(req.body||{},['review_l1']);res.json(saved)}))
 app.post('/api/pm-site/sources/:kind',upload.single('file'),asyncHandler(async(req,res)=>{assertXlsx(req.file);assertDate(req.body.upload_date);const kinds=['master','ggr','inap','swfm','kpi_b13_r01','kpi_b13_r02','kpi_b13_r10'];if(!kinds.includes(req.params.kind))throw new HttpError(422,'Jenis sumber upload tidak valid.');const regionByKind={kpi_b13_r01:'R01_Sumbagut',kpi_b13_r02:'R02_Sumbagsel',kpi_b13_r10:'R10_Sumbagteng'},region=regionByKind[req.params.kind];const dataset=region?await parseKpiB13(req.file.buffer,region):await enrichGensetSource(req.file.buffer,req.params.kind,await parseSiteSource(req.file.buffer,req.params.kind));res.json(await saveSiteSource(req.params.kind,req.file.originalname,req.body.upload_date,dataset))}))
@@ -321,7 +356,22 @@ function buildPreventiveProgressWorkbook(payload,query){
 }
 function asyncHandler(fn){return(req,res,next)=>databaseReady.then(()=>fn(req,res,next)).catch(next)}
 function numberToColumn(number){let result='';while(number){number--;result=String.fromCharCode(65+number%26)+result;number=Math.floor(number/26)}return result}
+// Ticket SWFM komponen B_1 untuk slide MTTR (dengan occurred_at per ticket).
+export function swfmB1Items(data){
+  const items=[]
+  for(const [,components] of collectSwfmTicketBuckets(data,NOP_ORDER))for(const list of Object.values(components.B_1))items.push(...list)
+  return items
+}
 export function deriveTicketMttrByNop(data,nopNames,period=null){
+  const buckets=collectSwfmTicketBuckets(data,nopNames,period),componentKeys=Object.keys(MTTR_TARGETS_BY_COMPONENT)
+  return Object.fromEntries([...buckets].map(([nop,components])=>{
+    const componentMetrics=Object.fromEntries(componentKeys.map(component=>[component,buildMttrMetrics(components[component],MTTR_TARGETS_BY_COMPONENT[component])]))
+    const metrics=componentMetrics.B_1
+    const source_rows=Object.values(components).flatMap(Object.values).reduce((sum,items)=>sum+items.length,0)
+    return [nop,{nop,metrics,components:componentMetrics,source:'Ticket SWFM',source_rows,period}]
+  }))
+}
+function collectSwfmTicketBuckets(data,nopNames,period=null){
   const canonical=new Map(nopNames.map(name=>[normalizeNopKey(name),name])),siteNop=new Map((data.master||[]).map(row=>[String(row.site_id||'').trim().toUpperCase(),row.nop]))
   const componentKeys=['B_1','B_2.1','B_2.2','B_2.3','B_3']
   const blank=()=>Object.fromEntries(componentKeys.map(component=>[component,Object.fromEntries(Object.keys(MTTR_TARGETS_BY_COMPONENT[component]).map(severity=>[severity,[]]))]))
@@ -338,15 +388,10 @@ export function deriveTicketMttrByNop(data,nopNames,period=null){
     if(!Number.isFinite(minutes)||minutes<0)continue
     seen.add(identity)
     if(!buckets.has(nop))buckets.set(nop,blank())
-    const item={mttr_hours:minutes/60,ticket_number:ticket,inap_no:String(row.parent_ticket||'').trim(),site:row.site_id||'',site_name:row.site_name||'',nop,severity,fault_level:row.fault_level||'',root_cause_category:row.rc_category||'',root_cause_1:row.rc1||'',root_cause_2:row.rc2||'',pic:row.pic||'',source_row:row.source_row}
+    const item={mttr_hours:minutes/60,occurred_at:row.occurred_at||'',ticket_number:ticket,inap_no:String(row.parent_ticket||'').trim(),site:row.site_id||'',site_name:row.site_name||'',nop,severity,fault_level:row.fault_level||'',root_cause_category:row.rc_category||'',root_cause_1:row.rc1||'',root_cause_2:row.rc2||'',pic:row.pic||'',source_row:row.source_row}
     for(const component of ticketComponents(row)){const bucket=buckets.get(nop)[component][severity];if(bucket)bucket.push(item)}
   }
-  return Object.fromEntries([...buckets].map(([nop,components])=>{
-    const componentMetrics=Object.fromEntries(componentKeys.map(component=>[component,buildMttrMetrics(components[component],MTTR_TARGETS_BY_COMPONENT[component])]))
-    const metrics=componentMetrics.B_1
-    const source_rows=Object.values(components).flatMap(Object.values).reduce((sum,items)=>sum+items.length,0)
-    return [nop,{nop,metrics,components:componentMetrics,source:'Ticket SWFM',source_rows,period}]
-  }))
+  return buckets
 }
 export function mergeTicketSummaries(nopNames,swfmSummaries,kpiSummaries,period){
   const result={}

@@ -13,3 +13,9 @@ Untuk Gemini:
 MySQL mendukung DB_* dan alias MYSQL_HOST, MYSQL_PORT, MYSQL_USER, MYSQL_PASSWORD, MYSQL_DATABASE. Koneksi memakai keep-alive, timeout, pool, utf8mb4, dan opsi SSL.
 
 Setelah konfigurasi, jalankan `npm install` lalu `npm start`.
+
+## Keamanan tambahan
+
+- `TRUST_PROXY` (default `1`): jumlah proxy di depan aplikasi, supaya IP pengunjung terbaca benar. Isi `false` jika aplikasi dijalankan tanpa proxy.
+- `AI_RATE_LIMIT_PER_MINUTE` (default `15`): batas request per IP per menit untuk endpoint Gemini (`/api/runs/:id/report`, `/api/punchlist/classify-others`) dan `/api/rca/sync`. Lebih dari itu, server membalas HTTP 429.
+- ID run hanya boleh berisi huruf, angka, `_`, dan `-`, sehingga request seperti `../../server` ditolak dengan HTTP 400.
