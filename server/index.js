@@ -18,7 +18,7 @@ import {workOrderKey} from './preventive.js'
 import {gensetData,analyzeGenset,saveGensetEvaluation,enrichGensetSource} from './pm-genset.js'
 import {preventiveUploadHistory,applicationUploadHistory} from './db.js'
 import {buildKpiB13Summaries,parseKpiB13} from './kpi-b13.js'
-import {hasB1Data,monthRange,nextMonth,regionalB1Month,SLIDE_SEVERITIES} from './mttr-slide.js'
+import {baselineB1Month,hasB1Data,monthRange,nextMonth,regionalB1Month,SLIDE_SEVERITIES} from './mttr-slide.js'
 import {rcaDashboard,rcaSnapshots,rcaTemplate,syncRcaGoogle} from './rca.js'
 import {improvementDashboard,updateImprovement,revertImprovementEdit,approveImprovement,importActivityProgressCsv,addImprovementEvidence,removeImprovementEvidence} from './improvement-sumbagsel.js'
 
@@ -149,6 +149,9 @@ app.get('/api/mttr-slide',asyncHandler(async(req,res)=>{
   const rowsFor=async period=>{if(!snapshots.has(period))snapshots.set(period,siteDataForUploadMonth(period).then(({data})=>({kpiRows:combinedKpiB13Rows(data),swfmItems:swfmB1Items(data)})));return snapshots.get(period)}
   const result=[]
   for(const period of months){
+    // Bulan yang ada di baseline tetap (file KPIData satu tahun) dipakai langsung.
+    const baseline=baselineB1Month(period)
+    if(baseline){result.push({period,snapshot:'baseline',regions:baseline});continue}
     // Upload closing bulan berikutnya biasanya paling lengkap untuk bulan ini,
     // jadi snapshot bulan berikutnya dicoba lebih dulu.
     let chosen=null,chosenFrom=null

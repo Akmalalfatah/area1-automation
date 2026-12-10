@@ -32,3 +32,12 @@ test('regionalB1Month pools tickets per regional and prefers KPIData per NOP',()
   assert.equal(month.R10_Sumbagteng.severities.LOW.p90,null)
   assert.equal(hasB1Data({kpiRows,swfmItems},'2026-07'),false)
 })
+
+test('baseline MTTR B.1 Jan-Nov 2026 tersedia tanpa upload file KPIData',async()=>{
+  const {baselineB1Month,mttrBaseline}=await import('../server/mttr-slide.js')
+  assert.deepEqual(Object.keys(mttrBaseline().months),['2026-01','2026-02','2026-03','2026-04','2026-05','2026-06','2026-07','2026-08','2026-09','2026-10','2026-11'])
+  const may=baselineB1Month('2026-05')
+  assert.deepEqual(Object.keys(may),['R01_Sumbagut','R02_Sumbagsel','R10_Sumbagteng'])
+  assert.deepEqual(may.R01_Sumbagut.severities.CRITICAL,{p90:4.18,tickets:1228,target:4,achieved:false})
+  assert.equal(baselineB1Month('2026-12'),null)
+})

@@ -1,0 +1,794 @@
+{
+  "component": "B_1",
+  "description": "MTTR P90 B.1 per regional per bulan, dihitung dari file KPIData B.1-B.3 satu tahun (P90 = PERCENTILE.INC 0,9 seluruh ticket regional, bulan = tanggal Date Occured).",
+  "source_files": [
+    "KPIData_B1-3_R01_2026_1.xlsx",
+    "KPIData_B1-3_R02_2026_1.xlsx",
+    "KPIData_B1-3_R10_2026_1.xlsx"
+  ],
+  "source_data_until": "2026-12-04",
+  "generated_at": "2026-12-10",
+  "months": {
+    "2026-01": {
+      "R01_Sumbagut": {
+        "sources": [
+          "KPIData"
+        ],
+        "severities": {
+          "CRITICAL": {
+            "p90": 3.15,
+            "tickets": 742
+          },
+          "MAJOR": {
+            "p90": 4.28,
+            "tickets": 3365
+          },
+          "MINOR": {
+            "p90": 5.68,
+            "tickets": 7178
+          },
+          "LOW": {
+            "p90": 8.98,
+            "tickets": 6861
+          }
+        }
+      },
+      "R02_Sumbagsel": {
+        "sources": [
+          "KPIData"
+        ],
+        "severities": {
+          "CRITICAL": {
+            "p90": 3.35,
+            "tickets": 1343
+          },
+          "MAJOR": {
+            "p90": 5.22,
+            "tickets": 2409
+          },
+          "MINOR": {
+            "p90": 5.33,
+            "tickets": 8940
+          },
+          "LOW": {
+            "p90": 6.62,
+            "tickets": 4792
+          }
+        }
+      },
+      "R10_Sumbagteng": {
+        "sources": [
+          "KPIData"
+        ],
+        "severities": {
+          "CRITICAL": {
+            "p90": 2.67,
+            "tickets": 967
+          },
+          "MAJOR": {
+            "p90": 4.85,
+            "tickets": 2841
+          },
+          "MINOR": {
+            "p90": 4.95,
+            "tickets": 10271
+          },
+          "LOW": {
+            "p90": 7.83,
+            "tickets": 6989
+          }
+        }
+      }
+    },
+    "2026-02": {
+      "R01_Sumbagut": {
+        "sources": [
+          "KPIData"
+        ],
+        "severities": {
+          "CRITICAL": {
+            "p90": 3.6,
+            "tickets": 835
+          },
+          "MAJOR": {
+            "p90": 5.07,
+            "tickets": 3438
+          },
+          "MINOR": {
+            "p90": 5.65,
+            "tickets": 8454
+          },
+          "LOW": {
+            "p90": 6.82,
+            "tickets": 6513
+          }
+        }
+      },
+      "R02_Sumbagsel": {
+        "sources": [
+          "KPIData"
+        ],
+        "severities": {
+          "CRITICAL": {
+            "p90": 3.2,
+            "tickets": 1172
+          },
+          "MAJOR": {
+            "p90": 4.92,
+            "tickets": 2326
+          },
+          "MINOR": {
+            "p90": 5.05,
+            "tickets": 8663
+          },
+          "LOW": {
+            "p90": 6.02,
+            "tickets": 4872
+          }
+        }
+      },
+      "R10_Sumbagteng": {
+        "sources": [
+          "KPIData"
+        ],
+        "severities": {
+          "CRITICAL": {
+            "p90": 2.98,
+            "tickets": 691
+          },
+          "MAJOR": {
+            "p90": 4.7,
+            "tickets": 2743
+          },
+          "MINOR": {
+            "p90": 4.73,
+            "tickets": 9063
+          },
+          "LOW": {
+            "p90": 6.73,
+            "tickets": 6068
+          }
+        }
+      }
+    },
+    "2026-03": {
+      "R01_Sumbagut": {
+        "sources": [
+          "KPIData"
+        ],
+        "severities": {
+          "CRITICAL": {
+            "p90": 2.49,
+            "tickets": 786
+          },
+          "MAJOR": {
+            "p90": 4.3,
+            "tickets": 2781
+          },
+          "MINOR": {
+            "p90": 4.65,
+            "tickets": 6905
+          },
+          "LOW": {
+            "p90": 6.7,
+            "tickets": 5948
+          }
+        }
+      },
+      "R02_Sumbagsel": {
+        "sources": [
+          "KPIData"
+        ],
+        "severities": {
+          "CRITICAL": {
+            "p90": 3.55,
+            "tickets": 1196
+          },
+          "MAJOR": {
+            "p90": 5.07,
+            "tickets": 2067
+          },
+          "MINOR": {
+            "p90": 4.8,
+            "tickets": 8892
+          },
+          "LOW": {
+            "p90": 6.87,
+            "tickets": 4968
+          }
+        }
+      },
+      "R10_Sumbagteng": {
+        "sources": [
+          "KPIData"
+        ],
+        "severities": {
+          "CRITICAL": {
+            "p90": 2.82,
+            "tickets": 614
+          },
+          "MAJOR": {
+            "p90": 4.72,
+            "tickets": 2808
+          },
+          "MINOR": {
+            "p90": 4.93,
+            "tickets": 8788
+          },
+          "LOW": {
+            "p90": 6.42,
+            "tickets": 7095
+          }
+        }
+      }
+    },
+    "2026-04": {
+      "R01_Sumbagut": {
+        "sources": [
+          "KPIData"
+        ],
+        "severities": {
+          "CRITICAL": {
+            "p90": 2.59,
+            "tickets": 1176
+          },
+          "MAJOR": {
+            "p90": 4.85,
+            "tickets": 3414
+          },
+          "MINOR": {
+            "p90": 6.14,
+            "tickets": 9758
+          },
+          "LOW": {
+            "p90": 9.23,
+            "tickets": 7316
+          }
+        }
+      },
+      "R02_Sumbagsel": {
+        "sources": [
+          "KPIData"
+        ],
+        "severities": {
+          "CRITICAL": {
+            "p90": 3.37,
+            "tickets": 1691
+          },
+          "MAJOR": {
+            "p90": 5.52,
+            "tickets": 2891
+          },
+          "MINOR": {
+            "p90": 5.76,
+            "tickets": 12226
+          },
+          "LOW": {
+            "p90": 8,
+            "tickets": 5956
+          }
+        }
+      },
+      "R10_Sumbagteng": {
+        "sources": [
+          "KPIData"
+        ],
+        "severities": {
+          "CRITICAL": {
+            "p90": 2.83,
+            "tickets": 1147
+          },
+          "MAJOR": {
+            "p90": 5.38,
+            "tickets": 4081
+          },
+          "MINOR": {
+            "p90": 6.65,
+            "tickets": 12099
+          },
+          "LOW": {
+            "p90": 7.85,
+            "tickets": 8082
+          }
+        }
+      }
+    },
+    "2026-05": {
+      "R01_Sumbagut": {
+        "sources": [
+          "KPIData"
+        ],
+        "severities": {
+          "CRITICAL": {
+            "p90": 4.18,
+            "tickets": 1228
+          },
+          "MAJOR": {
+            "p90": 5.88,
+            "tickets": 3298
+          },
+          "MINOR": {
+            "p90": 6.75,
+            "tickets": 10929
+          },
+          "LOW": {
+            "p90": 8.3,
+            "tickets": 7377
+          }
+        }
+      },
+      "R02_Sumbagsel": {
+        "sources": [
+          "KPIData"
+        ],
+        "severities": {
+          "CRITICAL": {
+            "p90": 3.35,
+            "tickets": 1618
+          },
+          "MAJOR": {
+            "p90": 5,
+            "tickets": 2571
+          },
+          "MINOR": {
+            "p90": 5.15,
+            "tickets": 10491
+          },
+          "LOW": {
+            "p90": 6.49,
+            "tickets": 5356
+          }
+        }
+      },
+      "R10_Sumbagteng": {
+        "sources": [
+          "KPIData"
+        ],
+        "severities": {
+          "CRITICAL": {
+            "p90": 3.37,
+            "tickets": 852
+          },
+          "MAJOR": {
+            "p90": 6.28,
+            "tickets": 3446
+          },
+          "MINOR": {
+            "p90": 7.35,
+            "tickets": 11860
+          },
+          "LOW": {
+            "p90": 7.53,
+            "tickets": 7851
+          }
+        }
+      }
+    },
+    "2026-06": {
+      "R01_Sumbagut": {
+        "sources": [
+          "KPIData"
+        ],
+        "severities": {
+          "CRITICAL": {
+            "p90": 3.18,
+            "tickets": 1466
+          },
+          "MAJOR": {
+            "p90": 4.27,
+            "tickets": 3657
+          },
+          "MINOR": {
+            "p90": 4.67,
+            "tickets": 11657
+          },
+          "LOW": {
+            "p90": 7.52,
+            "tickets": 7435
+          }
+        }
+      },
+      "R02_Sumbagsel": {
+        "sources": [
+          "KPIData"
+        ],
+        "severities": {
+          "CRITICAL": {
+            "p90": 3.32,
+            "tickets": 1239
+          },
+          "MAJOR": {
+            "p90": 4.72,
+            "tickets": 2173
+          },
+          "MINOR": {
+            "p90": 4.8,
+            "tickets": 9379
+          },
+          "LOW": {
+            "p90": 5.74,
+            "tickets": 4728
+          }
+        }
+      },
+      "R10_Sumbagteng": {
+        "sources": [
+          "KPIData"
+        ],
+        "severities": {
+          "CRITICAL": {
+            "p90": 3.02,
+            "tickets": 831
+          },
+          "MAJOR": {
+            "p90": 6.48,
+            "tickets": 3115
+          },
+          "MINOR": {
+            "p90": 5.1,
+            "tickets": 11029
+          },
+          "LOW": {
+            "p90": 7.6,
+            "tickets": 7060
+          }
+        }
+      }
+    },
+    "2026-07": {
+      "R01_Sumbagut": {
+        "sources": [
+          "KPIData"
+        ],
+        "severities": {
+          "CRITICAL": {
+            "p90": 3.12,
+            "tickets": 1101
+          },
+          "MAJOR": {
+            "p90": 5.17,
+            "tickets": 3569
+          },
+          "MINOR": {
+            "p90": 5.93,
+            "tickets": 10057
+          },
+          "LOW": {
+            "p90": 7.68,
+            "tickets": 7873
+          }
+        }
+      },
+      "R02_Sumbagsel": {
+        "sources": [
+          "KPIData"
+        ],
+        "severities": {
+          "CRITICAL": {
+            "p90": 3.28,
+            "tickets": 1018
+          },
+          "MAJOR": {
+            "p90": 4.62,
+            "tickets": 1622
+          },
+          "MINOR": {
+            "p90": 4.95,
+            "tickets": 8225
+          },
+          "LOW": {
+            "p90": 5.67,
+            "tickets": 4663
+          }
+        }
+      },
+      "R10_Sumbagteng": {
+        "sources": [
+          "KPIData"
+        ],
+        "severities": {
+          "CRITICAL": {
+            "p90": 2.99,
+            "tickets": 856
+          },
+          "MAJOR": {
+            "p90": 5.47,
+            "tickets": 2711
+          },
+          "MINOR": {
+            "p90": 5.98,
+            "tickets": 9939
+          },
+          "LOW": {
+            "p90": 8.5,
+            "tickets": 5121
+          }
+        }
+      }
+    },
+    "2026-08": {
+      "R01_Sumbagut": {
+        "sources": [
+          "KPIData"
+        ],
+        "severities": {
+          "CRITICAL": {
+            "p90": 3.26,
+            "tickets": 1487
+          },
+          "MAJOR": {
+            "p90": 6.13,
+            "tickets": 3563
+          },
+          "MINOR": {
+            "p90": 6.93,
+            "tickets": 10319
+          },
+          "LOW": {
+            "p90": 8.44,
+            "tickets": 7757
+          }
+        }
+      },
+      "R02_Sumbagsel": {
+        "sources": [
+          "KPIData"
+        ],
+        "severities": {
+          "CRITICAL": {
+            "p90": 3.38,
+            "tickets": 1033
+          },
+          "MAJOR": {
+            "p90": 4.68,
+            "tickets": 1813
+          },
+          "MINOR": {
+            "p90": 5.42,
+            "tickets": 7329
+          },
+          "LOW": {
+            "p90": 5.83,
+            "tickets": 4470
+          }
+        }
+      },
+      "R10_Sumbagteng": {
+        "sources": [
+          "KPIData"
+        ],
+        "severities": {
+          "CRITICAL": {
+            "p90": 2.92,
+            "tickets": 841
+          },
+          "MAJOR": {
+            "p90": 5.27,
+            "tickets": 2268
+          },
+          "MINOR": {
+            "p90": 5.23,
+            "tickets": 9648
+          },
+          "LOW": {
+            "p90": 7.66,
+            "tickets": 4744
+          }
+        }
+      }
+    },
+    "2026-09": {
+      "R01_Sumbagut": {
+        "sources": [
+          "KPIData"
+        ],
+        "severities": {
+          "CRITICAL": {
+            "p90": 2.65,
+            "tickets": 1836
+          },
+          "MAJOR": {
+            "p90": 6.35,
+            "tickets": 3820
+          },
+          "MINOR": {
+            "p90": 6.56,
+            "tickets": 10446
+          },
+          "LOW": {
+            "p90": 9.28,
+            "tickets": 7418
+          }
+        }
+      },
+      "R02_Sumbagsel": {
+        "sources": [
+          "KPIData"
+        ],
+        "severities": {
+          "CRITICAL": {
+            "p90": 3.39,
+            "tickets": 975
+          },
+          "MAJOR": {
+            "p90": 5.24,
+            "tickets": 1856
+          },
+          "MINOR": {
+            "p90": 5.13,
+            "tickets": 9677
+          },
+          "LOW": {
+            "p90": 5.91,
+            "tickets": 5096
+          }
+        }
+      },
+      "R10_Sumbagteng": {
+        "sources": [
+          "KPIData"
+        ],
+        "severities": {
+          "CRITICAL": {
+            "p90": 3.65,
+            "tickets": 976
+          },
+          "MAJOR": {
+            "p90": 5.5,
+            "tickets": 2431
+          },
+          "MINOR": {
+            "p90": 5.34,
+            "tickets": 11077
+          },
+          "LOW": {
+            "p90": 8.59,
+            "tickets": 5536
+          }
+        }
+      }
+    },
+    "2026-10": {
+      "R01_Sumbagut": {
+        "sources": [
+          "KPIData"
+        ],
+        "severities": {
+          "CRITICAL": {
+            "p90": 3,
+            "tickets": 995
+          },
+          "MAJOR": {
+            "p90": 5.45,
+            "tickets": 3389
+          },
+          "MINOR": {
+            "p90": 6.15,
+            "tickets": 9822
+          },
+          "LOW": {
+            "p90": 9.05,
+            "tickets": 7649
+          }
+        }
+      },
+      "R02_Sumbagsel": {
+        "sources": [
+          "KPIData"
+        ],
+        "severities": {
+          "CRITICAL": {
+            "p90": 3.57,
+            "tickets": 1307
+          },
+          "MAJOR": {
+            "p90": 4.3,
+            "tickets": 2102
+          },
+          "MINOR": {
+            "p90": 5.43,
+            "tickets": 10926
+          },
+          "LOW": {
+            "p90": 5.9,
+            "tickets": 5191
+          }
+        }
+      },
+      "R10_Sumbagteng": {
+        "sources": [
+          "KPIData"
+        ],
+        "severities": {
+          "CRITICAL": {
+            "p90": 3.1,
+            "tickets": 651
+          },
+          "MAJOR": {
+            "p90": 5.6,
+            "tickets": 2123
+          },
+          "MINOR": {
+            "p90": 6.28,
+            "tickets": 9893
+          },
+          "LOW": {
+            "p90": 8.96,
+            "tickets": 4875
+          }
+        }
+      }
+    },
+    "2026-11": {
+      "R01_Sumbagut": {
+        "sources": [
+          "KPIData"
+        ],
+        "severities": {
+          "CRITICAL": {
+            "p90": 3.09,
+            "tickets": 985
+          },
+          "MAJOR": {
+            "p90": 6.15,
+            "tickets": 3520
+          },
+          "MINOR": {
+            "p90": 6.48,
+            "tickets": 10409
+          },
+          "LOW": {
+            "p90": 9.21,
+            "tickets": 8104
+          }
+        }
+      },
+      "R02_Sumbagsel": {
+        "sources": [
+          "KPIData"
+        ],
+        "severities": {
+          "CRITICAL": {
+            "p90": 3.67,
+            "tickets": 1340
+          },
+          "MAJOR": {
+            "p90": 6.19,
+            "tickets": 2258
+          },
+          "MINOR": {
+            "p90": 6.27,
+            "tickets": 13158
+          },
+          "LOW": {
+            "p90": 7.48,
+            "tickets": 7049
+          }
+        }
+      },
+      "R10_Sumbagteng": {
+        "sources": [
+          "KPIData"
+        ],
+        "severities": {
+          "CRITICAL": {
+            "p90": 2.95,
+            "tickets": 491
+          },
+          "MAJOR": {
+            "p90": 6.43,
+            "tickets": 2052
+          },
+          "MINOR": {
+            "p90": 7.62,
+            "tickets": 11927
+          },
+          "LOW": {
+            "p90": 11.76,
+            "tickets": 5654
+          }
+        }
+      }
+    }
+  }
+}
