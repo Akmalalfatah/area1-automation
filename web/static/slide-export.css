@@ -1,0 +1,29 @@
+/* Dialog pratinjau slide (MTTR & Productivity PIC) */
+.a1-slide-backdrop{position:fixed;inset:0;z-index:80;display:grid;place-items:center;padding:24px;background:rgba(15,30,52,.58);backdrop-filter:blur(2px)}
+.a1-slide-dialog{display:flex;flex-direction:column;gap:14px;width:min(1180px,100%);max-height:calc(100vh - 48px);overflow:auto;padding:22px 24px;border-radius:14px;background:#fff;box-shadow:0 24px 60px rgba(15,30,52,.35);outline:none;font-family:Poppins,'Segoe UI',Arial,sans-serif}
+.a1-slide-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}
+.a1-slide-head h2{margin:0;font-size:18px;font-weight:700;color:#17365D}
+.a1-slide-head p{margin:4px 0 0;font-size:12px;color:#5B6B7F}
+.a1-slide-close{width:34px;height:34px;border:1px solid #D6DEE8;border-radius:8px;background:#fff;font-size:22px;line-height:1;color:#42536A;cursor:pointer}
+.a1-slide-close:hover{background:#F1F5FA}
+.a1-slide-controls{display:flex;flex-wrap:wrap;gap:12px}
+.a1-slide-controls label{display:flex;flex-direction:column;gap:4px;font-size:10px;font-weight:700;letter-spacing:.04em;color:#5B6B7F;text-transform:uppercase}
+.a1-slide-controls input,.a1-slide-controls select{height:36px;min-width:160px;padding:0 10px;border:1px solid #CBD5E1;border-radius:6px;font:600 12px Poppins,'Segoe UI',Arial,sans-serif;color:#1E2B3C;background:#fff}
+.a1-slide-preview{display:grid;place-items:center;aspect-ratio:16/9;width:100%;border:1px solid #D6DEE8;border-radius:10px;background:#F4F7FB;overflow:hidden}
+.a1-slide-preview img{display:block;width:100%;height:100%;object-fit:contain}
+.a1-slide-empty{margin:0;font-size:13px;color:#5B6B7F}
+.a1-slide-actions{display:flex;align-items:center;justify-content:flex-end;gap:10px}
+.a1-slide-actions>span{flex:1;font-size:12px}
+.a1-slide-ok{color:#1E8E5A;font-weight:600}
+.a1-slide-error{color:#C62828;font-weight:600}
+.a1-slide-primary,.a1-slide-secondary{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:0 16px;border-radius:8px;font:700 12px Poppins,'Segoe UI',Arial,sans-serif;cursor:pointer}
+.a1-slide-primary{border:1px solid #17365D;background:#17365D;color:#fff}
+.a1-slide-secondary{border:1px solid #CBD5E1;background:#fff;color:#17365D}
+.a1-slide-primary:hover:not(:disabled){filter:brightness(1.15)}
+.a1-slide-secondary:hover:not(:disabled){background:#F1F5FA}
+.a1-slide-primary:disabled,.a1-slide-secondary:disabled{opacity:.55;cursor:not-allowed}
+/* Tombol pemicu slide di halaman MTTR */
+.kpi-export-all-button.kpi-slide-button{background:#17365D!important;border-color:#17365D!important;color:#fff!important}
+.kpi-export-all-button.kpi-slide-button:hover{background:#29496C!important;border-color:#29496C!important}
+.kpi-slide-button svg{flex:none}
+@media(max-width:760px){.a1-slide-dialog{padding:16px}.a1-slide-actions{flex-wrap:wrap}.a1-slide-actions>span{flex-basis:100%}}

@@ -94,20 +94,40 @@ async function metadata(){
   const records=await Promise.all(names.filter(n=>/^\d{4}-\d{2}\.meta\.json$/.test(n)).map(name=>readJson(path.join(dir(),name),null)))
   return records.sort((a,b)=>b.period.localeCompare(a.period))
 }
-async function context(query={}){
-  for(const key of ['date','role','nop','search','page','regional','pic_id','anomalies'])if(query[key]!==undefined&&typeof query[key]!=='string')throw fail('Filter Productivity tidak valid.')
-  if(query.date&&!/^\d{4}-\d{2}-\d{2}$/.test(query.date))throw fail('Tanggal Daily tidak valid.')
-  if(query.date&&productivityDate(query.date)===null)throw fail('Tanggal Daily tidak valid.')
-  if(query.role&&!['all','MBP','TS','unmapped'].includes(query.role))throw fail('Jenis PIC tidak valid.')
-  const allMeta=await metadata(),initial=await bundled(),latest=allMeta[0],date=query.date||latest?.date_end||initial.date_end||'',period=date.slice(0,7)
+async function periodDataset(period,allMeta,initial){
   const selected=allMeta.find(m=>m.period===period),token=period+'|'+(selected?.updated_at||'bundled')+'|'+revision
   let dataset=cache.get(token)
   if(!dataset){
     if(selected&&databaseEnabled){const [records]=await getPool().query('SELECT payload FROM productivity_swfm_rows WHERE period=? ORDER BY row_no',[period]);dataset={...selected,rows:records.map(r=>parse(r.payload)),source:'upload'}}
     else if(selected)dataset={...JSON.parse(gunzipSync(await fs.readFile(path.join(dir(),period+'.json.gz')))),source:'upload'}
     else dataset={...initial,rows:initial.rows.filter(r=>[r.take_over_at,r.check_in_at,r.rh_start_at].some(x=>x?.startsWith(period))),dates:initial.dates.filter(x=>x.startsWith(period)),source:'bundled'}
-    cache.clear();cache.set(token,dataset)
+    for(const key of [...cache.keys()])if(key.startsWith(period+'|'))cache.delete(key)
+    if(cache.size>12)cache.delete(cache.keys().next().value)
+    cache.set(token,dataset)
   }
+  return dataset
+}
+async function context(query={}){
+  for(const key of ['date','date_from','date_to','role','nop','search','page','regional','pic_id','anomalies'])if(query[key]!==undefined&&typeof query[key]!=='string')throw fail('Filter Productivity tidak valid.')
+  for(const key of ['date','date_from','date_to'])if(query[key]&&(!/^\d{4}-\d{2}-\d{2}$/.test(query[key])||productivityDate(query[key])===null))throw fail('Tanggal Productivity tidak valid.')
+  if(query.role&&!['all','MBP','TS','unmapped'].includes(query.role))throw fail('Jenis PIC tidak valid.')
+  const allMeta=await metadata(),initial=await bundled(),latest=allMeta[0],latestDate=latest?.date_end||initial.date_end||''
+  // Rentang tanggal (Date From - Date To). Parameter lama `date` tetap didukung
+  // sebagai rentang satu hari. Default: awal bulan data terbaru s.d. data terbaru.
+  let date_to=query.date_to||query.date||'',date_from=query.date_from||query.date||''
+  if(!date_to)date_to=date_from||latestDate
+  if(!date_from)date_from=date_to?date_to.slice(0,8)+'01':''
+  if(date_from&&date_to&&date_from>date_to)throw fail('Date From tidak boleh setelah Date To.')
+  if(date_from&&date_to&&(Date.parse(date_to)-Date.parse(date_from))/86400000>92)throw fail('Rentang tanggal Productivity maksimal 93 hari.')
+  const periods=[];if(date_from&&date_to){for(let cursor=date_from.slice(0,7);cursor<=date_to.slice(0,7);){periods.push(cursor);const [y,m]=cursor.split('-').map(Number);cursor=new Date(Date.UTC(y,m,1)).toISOString().slice(0,7)}}
+  const parts=await Promise.all(periods.map(period=>periodDataset(period,allMeta,initial)))
+  // Ticket lintas bulan bisa muncul di dua snapshot bulanan; hanya duplikat
+  // antar-snapshot yang dibuang, baris dalam satu snapshot tetap utuh.
+  const identity=row=>[row.pic_id,row.ticket_no,row.take_over_at,row.check_in_at,row.rh_start_at].join('|'),seenRows=new Set(),rows=[]
+  for(const part of parts){const fresh=part.rows.filter(row=>!seenRows.has(identity(row)));fresh.forEach(row=>seenRows.add(identity(row)));rows.push(...fresh)}
+  const latestPart=[...parts].reverse().find(part=>part.source==='upload')||parts.at(-1)||{}
+  const dataset={...latestPart,rows,dates:[...new Set(parts.flatMap(part=>part.dates||[]))].sort(),date_start:parts.map(part=>part.date_start).filter(Boolean).sort()[0]||null,date_end:parts.map(part=>part.date_end).filter(Boolean).sort().at(-1)||null,source:parts.some(part=>part.source==='upload')?'upload':'bundled'}
+  const date=date_to,period=date_to.slice(0,7)
   let profiles={},settings={}
   if(databaseEnabled){const [records]=await getPool().query('SELECT pic_id,profile,settings FROM productivity_pic_roster');for(const r of records){profiles[r.pic_id]=parse(r.profile);settings[r.pic_id]=parse(r.settings)||{}}}
   else {profiles=await readJson(path.join(dir(),'roster.json'),{});settings=await readJson(path.join(dir(),'pic-settings.json'),{})}
@@ -115,12 +135,15 @@ async function context(query={}){
   for(const r of dataset.rows){if(!roster.has(r.pic_id))roster.set(r.pic_id,{id:r.pic_id,pic:r.pic,pic_source:r.pic_source,regional:r.regional,nops:[r.nop]})}
   const rowsByPic=new Map();for(const row of dataset.rows){if(!rowsByPic.has(row.pic_id))rowsByPic.set(row.pic_id,[]);rowsByPic.get(row.pic_id).push(row)}
   const pics=[...roster.values()].map(p=>{const manual=settings[p.id]?.role,name=productivityNameRole(p.pic),rows=rowsByPic.get(p.id)||[];const roles=manual&&manual!=='auto'?[manual]:name?[name]:rows.length?[...new Set(rows.map(automaticRowRole))]:p.auto_roles?.length?p.auto_roles:initial.roster.find(x=>x.id===p.id)?.auto_roles||['unmapped'];return{...p,roles,role:roles.join(' / '),role_source:manual&&manual!=='auto'?'manual':name?'name':'ticket',active:settings[p.id]?.active!==false}})
-  return {dataset,pics,rowsByPic,date,period,periods:[...new Set([...allMeta.map(x=>x.period),...periodsFor(initial)])].sort().reverse(),role:query.role||'all',nop:text(query.nop),search:text(query.search).toLowerCase()}
+  return {dataset,pics,rowsByPic,date,date_from,date_to,period,periods:[...new Set([...allMeta.map(x=>x.period),...periodsFor(initial)])].sort().reverse(),role:query.role||'all',nop:text(query.nop),search:text(query.search).toLowerCase()}
 }
-export function measureProductivity(rows,date){
+// Hitung aktivitas pada rentang [from, to]. Satu argumen tanggal = satu hari;
+// tanpa tanggal = seluruh baris.
+export const inProductivityRange=(value,from,to=from)=>!from||(!!value&&value.slice(0,10)>=from&&value.slice(0,10)<=to)
+export function measureProductivity(rows,from,to=from){
   const m={take_over:0,check_in:0,backup:0,rh:0,anomalies:0}
   for(const r of rows){
-    const take=!date||r.take_over_at?.slice(0,10)===date,visit=!date||r.check_in_at?.slice(0,10)===date,backup=!date||r.rh_start_at?.slice(0,10)===date
+    const take=inProductivityRange(r.take_over_at,from,to),visit=inProductivityRange(r.check_in_at,from,to),backup=inProductivityRange(r.rh_start_at,from,to)
     if(take)m.take_over++
     if(visit&&r.check_in_recorded)m.check_in++
     if(backup&&r.backup_recorded)m.backup++
@@ -131,11 +154,11 @@ export function measureProductivity(rows,date){
 }
 const filterPics=(c,region)=>c.pics.filter(p=>p.active&&(!region||p.regional===region)&&(c.role==='all'||p.roles.includes(c.role))&&(!c.nop||p.nops.includes(c.nop))&&(!c.search||[p.pic,p.regional,...p.nops].join(' ').toLowerCase().includes(c.search)))
 const matchingRow=(c,p,r)=>(!c.nop||r.nop===c.nop)&&(c.role==='all'||(p.role_source==='manual'?p.roles.includes(c.role):automaticRowRole(r)===c.role))
-function metricsFor(c,p){return measureProductivity((c.rowsByPic.get(p.id)||[]).filter(r=>matchingRow(c,p,r)),c.date)}
-function responseMeta(c){const d=c.dataset;return{date:c.date,data_available:(d.dates||[]).includes(c.date),period:c.period,periods:c.periods,source:{filename:d.filename||null,upload_date:d.upload_date||null,date_start:d.date_start,date_end:d.date_end,kind:d.source},nops:[...new Set(c.pics.flatMap(p=>p.nops))].filter(Boolean).sort(),unmapped_pics:c.pics.filter(p=>p.active&&p.roles.includes('unmapped')).length,method:{daily:'Tanggal masing-masing aktivitas',backup_percent:'Backup / Check-in × 100%',rh:'Nilai RH Excel pada tanggal RH Start Time'},role:c.role}}
+function metricsFor(c,p,nop=null){return measureProductivity((c.rowsByPic.get(p.id)||[]).filter(r=>matchingRow(c,p,r)&&(!nop||r.nop===nop)),c.date_from,c.date_to)}
+function responseMeta(c){const d=c.dataset;return{date:c.date,date_from:c.date_from,date_to:c.date_to,data_available:(d.dates||[]).some(x=>x>=c.date_from&&x<=c.date_to),period:c.period,periods:c.periods,source:{filename:d.filename||null,upload_date:d.upload_date||null,date_start:d.date_start,date_end:d.date_end,kind:d.source},nops:[...new Set(c.pics.flatMap(p=>p.nops))].filter(Boolean).sort(),unmapped_pics:c.pics.filter(p=>p.active&&p.roles.includes('unmapped')).length,method:{daily:'Tanggal masing-masing aktivitas dalam rentang Date From - Date To',backup_percent:'Backup / Check-in × 100%',rh:'Nilai RH Excel pada tanggal RH Start Time'},role:c.role}}
 export async function productivitySummary(query={}){
   const c=await context(query),regions=PRODUCTIVITY_REGIONS.map(regional=>{
-    const pics=filterPics(c,regional),byId=new Map(pics.map(p=>[p.id,p])),rows=c.dataset.rows.filter(r=>byId.has(r.pic_id)&&matchingRow(c,byId.get(r.pic_id),r)),m=measureProductivity(rows,c.date)
+    const pics=filterPics(c,regional),byId=new Map(pics.map(p=>[p.id,p])),rows=c.dataset.rows.filter(r=>byId.has(r.pic_id)&&matchingRow(c,byId.get(r.pic_id),r)),m=measureProductivity(rows,c.date_from,c.date_to)
     return{regional,total_pics:pics.length,active_pics:pics.filter(p=>{const x=metricsFor(c,p);return x.take_over||x.check_in||x.backup}).length,...m}
   })
   // Ratio of summed numerators/denominators; never average regional percentages.
@@ -144,20 +167,31 @@ export async function productivitySummary(query={}){
   return{...responseMeta(c),regions,total}
 }
 function pagination(query,count){const page=Number(query.page||1);if(!Number.isSafeInteger(page)||page<1)throw fail('Halaman tidak valid.');return{page:Math.min(page,Math.max(1,Math.ceil(count/50))),page_size:50,total:count,total_pages:Math.max(1,Math.ceil(count/50))}}
+// Ringkasan per NOP dalam satu regional: hanya baris ticket NOP tersebut.
+function nopSummary(c,regional,nops){
+  const saved=c.nop
+  try{
+    return nops.map(nop=>{
+      c.nop=nop
+      const pics=filterPics(c,regional),byId=new Map(pics.map(p=>[p.id,p])),rows=c.dataset.rows.filter(r=>byId.has(r.pic_id)&&matchingRow(c,byId.get(r.pic_id),r)),m=measureProductivity(rows,c.date_from,c.date_to)
+      return{regional,nop,total_pics:pics.length,active_pics:pics.filter(p=>{const x=metricsFor(c,p);return x.take_over||x.check_in||x.backup}).length,...m}
+    })
+  }finally{c.nop=saved}
+}
 export async function productivityRegion(regional,query={}){
   if(!PRODUCTIVITY_REGIONS.includes(regional))throw fail('Regional tidak ditemukan.',404)
   const c=await context(query),nops=[...new Set(c.pics.filter(p=>p.regional===regional).flatMap(p=>p.nops))].filter(Boolean).sort()
   if(c.nop&&!nops.includes(c.nop))c.nop=''
   const all=filterPics(c,regional).map(p=>({...p,...metricsFor(c,p)})).sort((a,b)=>(b.take_over+b.check_in+b.backup)-(a.take_over+a.check_in+a.backup)||a.pic.localeCompare(b.pic,'id'))
-  const paging=pagination(query,all.length),summary=(await productivitySummary({...query,date:c.date,nop:c.nop})).regions.find(r=>r.regional===regional)
-  return{...responseMeta(c),regional,nops,nop:c.nop,summary,pagination:paging,pics:all.slice((paging.page-1)*50,paging.page*50)}
+  const paging=pagination(query,all.length),summary=(await productivitySummary({...query,date:undefined,date_from:c.date_from,date_to:c.date_to,nop:c.nop})).regions.find(r=>r.regional===regional)
+  return{...responseMeta(c),regional,nops,nop:c.nop,summary,nop_summary:nopSummary(c,regional,nops),pagination:paging,pics:all.slice((paging.page-1)*50,paging.page*50)}
 }
 export async function productivityTickets(query={}){
   const c=await context(query),pic=c.pics.find(p=>p.id===query.pic_id)
   if(!pic)throw fail('PIC tidak ditemukan.',404)
-  const all=c.dataset.rows.filter(r=>r.pic_id===pic.id&&matchingRow(c,pic,r)&&[r.take_over_at,r.check_in_at,r.rh_start_at].some(x=>x?.slice(0,10)===c.date)).filter(r=>query.anomalies!=='1'||r.anomaly)
+  const all=c.dataset.rows.filter(r=>r.pic_id===pic.id&&matchingRow(c,pic,r)&&[r.take_over_at,r.check_in_at,r.rh_start_at].some(x=>inProductivityRange(x,c.date_from,c.date_to))).filter(r=>query.anomalies!=='1'||r.anomaly)
   const paging=pagination(query,all.length)
-  return{...responseMeta(c),pic,pagination:paging,tickets:all.slice((paging.page-1)*50,paging.page*50).map(r=>({...r,activities:{take_over:r.take_over_at?.slice(0,10)===c.date,check_in:r.check_in_recorded&&r.check_in_at?.slice(0,10)===c.date,backup:r.backup_recorded&&r.rh_start_at?.slice(0,10)===c.date},anomaly_reason:r.anomaly?r.rh<0?'RH negatif':'RH minimal 1.000':''}))}
+  return{...responseMeta(c),pic,pagination:paging,tickets:all.slice((paging.page-1)*50,paging.page*50).map(r=>({...r,activities:{take_over:inProductivityRange(r.take_over_at,c.date_from,c.date_to),check_in:r.check_in_recorded&&inProductivityRange(r.check_in_at,c.date_from,c.date_to),backup:r.backup_recorded&&inProductivityRange(r.rh_start_at,c.date_from,c.date_to)},anomaly_reason:r.anomaly?r.rh<0?'RH negatif':'RH minimal 1.000':''}))}
 }
 export async function productivityRoster(query={}){
   const c=await context(query),regional=text(query.regional)
@@ -174,4 +208,45 @@ export async function saveProductivityPics(body={}){
   if(databaseEnabled){const conn=await getPool().getConnection();try{await conn.beginTransaction();for(const id of ids){await conn.query('INSERT IGNORE INTO productivity_pic_roster(pic_id,profile,settings) VALUES(?,?,?)',[id,JSON.stringify(byId.get(id)),'{}']);const [records]=await conn.query('SELECT settings FROM productivity_pic_roster WHERE pic_id=? FOR UPDATE',[id]);await conn.query('UPDATE productivity_pic_roster SET settings=? WHERE pic_id=?',[JSON.stringify({...parse(records[0].settings),...patch}),id])}await conn.commit()}catch(e){await conn.rollback();throw e}finally{conn.release()}}
   else {const job=localQueue.catch(()=>{}).then(async()=>{const all=await readJson(path.join(dir(),'pic-settings.json'),{});for(const id of ids)all[id]={...all[id],...patch};await atomicJson(path.join(dir(),'pic-settings.json'),all)});localQueue=job;await job}
   return{updated:ids.length}
+}
+
+// Data hierarki Regional > NOP > PIC untuk export Excel/image.
+export async function productivityHierarchy(query={}){
+  const c=await context(query),regionalFilter=text(query.regional),nopFilter=text(query.nop)
+  if(regionalFilter&&!PRODUCTIVITY_REGIONS.includes(regionalFilter))throw fail('Regional tidak ditemukan.',404)
+  const regionsList=regionalFilter?[regionalFilter]:PRODUCTIVITY_REGIONS
+  const summary=await productivitySummary({...query,nop:'',date:undefined,date_from:c.date_from,date_to:c.date_to})
+  const regions=summary.regions.filter(r=>regionsList.includes(r.regional)),nops=[],pics=[]
+  const activity=x=>x.take_over+x.check_in+x.backup
+  for(const regional of regionsList){
+    const names=[...new Set(c.pics.filter(p=>p.regional===regional).flatMap(p=>p.nops))].filter(Boolean).sort().filter(nop=>!nopFilter||nop===nopFilter)
+    nops.push(...nopSummary(c,regional,names))
+    for(const nop of names){
+      c.nop=nop
+      pics.push(...filterPics(c,regional).map(p=>({regional,nop,pic:p.pic,role:p.role,...metricsFor(c,p,nop)})).sort((a,b)=>activity(b)-activity(a)||a.pic.localeCompare(b.pic,'id')))
+    }
+    c.nop=''
+  }
+  return{...responseMeta(c),regional:regionalFilter,nop:nopFilter,regions,nops,pics}
+}
+export async function productivityWorkbook(query={}){
+  const data=await productivityHierarchy(query),book=new ExcelJS.Workbook(),sheet=book.addWorksheet('Productivity PIC',{views:[{state:'frozen',ySplit:3}]})
+  book.creator='A1 Operations Command Center'
+  const navy='FF17365D',light='FFE8EEF6',border={style:'thin',color:{argb:'FFD3DCE7'}}
+  sheet.columns=[{width:18},{width:22},{width:34},{width:14},{width:14},{width:16},{width:12},{width:12},{width:16},{width:12}]
+  sheet.mergeCells('A1:J1');Object.assign(sheet.getCell('A1'),{value:'DAILY PRODUCTIVITY PIC',font:{name:'Arial',size:16,bold:true,color:{argb:'FFFFFFFF'}},fill:{type:'pattern',pattern:'solid',fgColor:{argb:navy}},alignment:{vertical:'middle',horizontal:'left',indent:1}});sheet.getRow(1).height=30
+  sheet.mergeCells('A2:J2');Object.assign(sheet.getCell('A2'),{value:`Periode ${data.date_from} s.d. ${data.date_to} · Jenis PIC ${data.role==='all'?'Semua':data.role}${data.regional?' · '+data.regional:''}${data.nop?' · NOP '+data.nop:''}`,font:{name:'Arial',size:10,bold:true,color:{argb:'FF42536A'}}})
+  const metricHeaders=['Total PIC','PIC Beraktivitas','Take Over','Check-in / Visit','Backup','Backup %','Running Hours','Anomali RH']
+  const metricValues=r=>[r.total_pics,r.active_pics,r.take_over,r.check_in,r.backup,r.backup_percent===null?null:r.backup_percent/100,r.rh,r.anomalies]
+  const section=(title,headers,rows,numberFrom)=>{
+    sheet.addRow([]);const titleRow=sheet.addRow([title]);sheet.mergeCells(titleRow.number,1,titleRow.number,10);titleRow.getCell(1).font={name:'Arial',size:12,bold:true,color:{argb:navy}};titleRow.height=22
+    const head=sheet.addRow(headers);head.eachCell(cell=>{cell.font={name:'Arial',size:10,bold:true,color:{argb:'FFFFFFFF'}};cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF29496C'}};cell.alignment={vertical:'middle',horizontal:'center',wrapText:true};cell.border={top:border,bottom:border,left:border,right:border}});head.height=30
+    rows.forEach((values,index)=>{const row=sheet.addRow(values);row.eachCell({includeEmpty:true},(cell,col)=>{if(col>headers.length)return;cell.font={name:'Arial',size:10};cell.border={top:border,bottom:border,left:border,right:border};if(index%2)cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:light}};if(col>=numberFrom){cell.alignment={horizontal:'right'};const header=headers[col-1];cell.numFmt=header==='Backup %'?'0.0%':header==='Running Hours'?'#,##0.00':'#,##0'}})})
+    if(!rows.length){const row=sheet.addRow(['Tidak ada data pada filter ini.']);sheet.mergeCells(row.number,1,row.number,headers.length);row.getCell(1).font={name:'Arial',size:10,italic:true,color:{argb:'FF6B7A8C'}}}
+  }
+  section('1. RINGKASAN PER REGIONAL',['Regional',...metricHeaders],data.regions.map(r=>[r.regional,...metricValues(r)]),2)
+  section('2. RINGKASAN PER NOP (Regional > NOP)',['Regional','NOP',...metricHeaders],data.nops.map(r=>[r.regional,r.nop,...metricValues(r)]),3)
+  section('3. DETAIL PIC (Regional > NOP > PIC)',['Regional','NOP','PIC','Jenis PIC','Take Over','Check-in / Visit','Backup','Backup %','Running Hours','Anomali RH'],data.pics.map(r=>[r.regional,r.nop,r.pic,r.role.split(' / ').map(x=>x==='unmapped'?'Belum dipetakan':x).join(' / '),r.take_over,r.check_in,r.backup,r.backup_percent===null?null:r.backup_percent/100,r.rh,r.anomalies]),5)
+  sheet.pageSetup={orientation:'landscape',fitToPage:true,fitToWidth:1,fitToHeight:0}
+  return{book,filename:`Productivity-PIC_${data.date_from}_${data.date_to}.xlsx`}
 }
