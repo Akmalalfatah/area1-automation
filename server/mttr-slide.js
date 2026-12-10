@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import {REGION_NOPS} from './constants.js'
 import {MTTR_TARGETS,percentileInc} from './services.js'
 
@@ -41,4 +42,27 @@ export function regionalB1Month({kpiRows=[],swfmItems=[]},period){
 export function hasB1Data(sourceRows,period){
   const month=regionalB1Month(sourceRows,period)
   return Object.values(month).some(region=>Object.values(region.severities).some(item=>item.tickets>0))
+}
+
+// Baseline tetap: hasil hitung file KPIData B.1-B.3 satu tahun (Jan-Nov 2026)
+// disimpan di server/data/mttr-b1-baseline.json, jadi file 60-80 MB tidak perlu
+// di-upload hanya untuk slide. Bulan di luar baseline tetap dari data upload.
+let baselineCache
+export function mttrBaseline(){
+  if(baselineCache===undefined){
+    try{baselineCache=JSON.parse(fs.readFileSync(new URL('./data/mttr-b1-baseline.json',import.meta.url),'utf8'))}
+    catch(error){if(error.code!=='ENOENT')console.warn(`Baseline MTTR B.1 tidak terbaca: ${error.message}`);baselineCache=null}
+  }
+  return baselineCache
+}
+export function baselineB1Month(period,baseline=mttrBaseline()){
+  const month=baseline?.months?.[period]
+  if(!month)return null
+  return Object.fromEntries(Object.keys(REGION_NOPS).map(region=>{
+    const item=month[region]||{}
+    return [region,{sources:item.sources||[],severities:Object.fromEntries(SLIDE_SEVERITIES.map(severity=>{
+      const value=item.severities?.[severity]||{},p90=value.p90??null,target=MTTR_TARGETS[severity]
+      return [severity,{p90,tickets:Number(value.tickets)||0,target,achieved:p90===null?null:p90<=target}]
+    }))}]
+  }))
 }
