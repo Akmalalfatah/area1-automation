@@ -23,11 +23,12 @@
     "express": "^5.1.0",
     "fflate": "^0.8.2",
     "multer": "^2.5.0",
-    "mysql2": "^3.14.1"
+    "mysql2": "^3.26.6"
   },
   "overrides": {
-    "minimatch": "11.0.1",
+    "minimatch": "^11.0.12",
     "qs": "^6.16.1",
+    "unzipper": "^0.12.5",
     "uuid": "^11.1.1"
   }
 }
