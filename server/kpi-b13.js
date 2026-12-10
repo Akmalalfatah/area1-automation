@@ -1,3 +1,4 @@
+import {Readable} from 'node:stream'
 import ExcelJS from 'exceljs'
 import {NOP_ORDER,REGION_NOPS} from './constants.js'
 import {buildMttrMetrics,MTTR_TARGETS_BY_COMPONENT} from './services.js'
@@ -29,20 +30,53 @@ const dateValue=value=>{
   const date=new Date(String(value||'').trim());return Number.isNaN(+date)?null:date.toISOString().slice(0,19)
 }
 const number=value=>{const result=Number(scalar(value));return Number.isFinite(result)&&result>=0?result:null}
-export async function parseKpiB13(buffer,expectedRegion=null){
+// File KPIData satu tahun bisa >75 MB dan >600 ribu baris. workbook.xlsx.load()
+// memuat seluruh XML ke satu string dan gagal untuk file sebesar itu, jadi file
+// besar dibaca bertahap (streaming) baris per baris. File kecil tetap memakai
+// load(): pembaca streaming ExcelJS tidak andal bila urutan isi zip tidak lazim
+// (mis. sheet sebelum sharedStrings, seperti file yang ditulis ExcelJS sendiri).
+const REQUIRED_HEADERS=['NOP','SOWNUM','SEVERITY','MTTRHOURS']
+export const KPI_STREAM_THRESHOLD_BYTES=20*1024*1024
+async function* loadedSheets(buffer){
   const workbook=new ExcelJS.Workbook()
-  try{await workbook.xlsx.load(buffer)}catch{throw Object.assign(new Error('File KPIData_B1-3 tidak dapat dibaca.'),{status:422})}
-  const required=['NOP','SOWNUM','SEVERITY','MTTRHOURS'];let sheet,header,columns
-  for(const candidate of workbook.worksheets){for(let row=1;row<=Math.min(25,candidate.rowCount);row++){const mapped={};candidate.getRow(row).eachCell((cell,column)=>mapped[key(scalar(cell.value))]=column);if(required.every(name=>mapped[name])){sheet=candidate;header=row;columns=mapped;break}}if(sheet)break}
-  if(!sheet)throw Object.assign(new Error(`Header KPIData_B1-3 tidak lengkap: ${required.join(', ')}`),{status:422})
-  const get=(row,...names)=>names.map(name=>columns[name]&&scalar(row.getCell(columns[name]).value)).find(value=>value!==null&&value!==undefined&&value!=='')??''
-  const rows=[],issues=[]
-  for(let index=header+1;index<=sheet.rowCount;index++){
-    const row=sheet.getRow(index),nop=canonicalNop(get(row,'NOP')),sow=normalizeComponent(get(row,'SOWNUM')),level=severity(get(row,'SEVERITY')),mttr=number(get(row,'MTTRHOURS'))
-    if(!nop||!sow||!level||mttr===null){if(issues.length<500)issues.push({row:index,message:!nop?'NOP tidak dikenali':!sow?'SOW Num tidak dikenali':!level?'Severity tidak dikenali':'MTTR (Hours) tidak valid'});continue}
-    const occurred_at=dateValue(get(row,'DATEOCCURED')),period=occurred_at?occurred_at.slice(0,7):null
-    rows.push({nop,component:sow,severity:level,mttr_hours:mttr,period,ticket_number:String(get(row,'WOTICKETNO','INAPNO')).trim(),inap_no:String(get(row,'INAPNO')).trim(),wo_ticket_no:String(get(row,'WOTICKETNO')).trim(),site:String(get(row,'SITE')).trim(),site_name:String(get(row,'SITENAME')).trim(),sla:String(get(row,'SLA')).trim(),occurred_at,cleared_at:dateValue(get(row,'CLEAREDTIME','SITECLEAREDON')),fault_level:String(get(row,'FAULTLEVEL')).trim(),root_cause:String(get(row,'ROOTCAUSECATEGORY','ROOTCAUSE1','ROOTCAUSE2')).trim(),root_cause_category:String(get(row,'ROOTCAUSECATEGORY')).trim(),root_cause_1:String(get(row,'ROOTCAUSE1')).trim(),root_cause_2:String(get(row,'ROOTCAUSE2')).trim(),pic:String(get(row,'PICNAME')).trim(),source_row:index})
-  }
+  await workbook.xlsx.load(buffer)
+  for(const sheet of workbook.worksheets)yield{name:sheet.name,rows:(function*(){for(let index=1;index<=sheet.rowCount;index++)yield sheet.getRow(index)})()}
+}
+async function* streamedSheets(buffer){
+  const reader=new ExcelJS.stream.xlsx.WorkbookReader(Readable.from([buffer]),{sharedStrings:'cache',styles:'cache',hyperlinks:'ignore',worksheets:'emit'})
+  // Cegah crash ExcelJS bila sheet terbaca sebelum xl/workbook.xml; nilai ini
+  // ditimpa begitu workbook.xml terbaca.
+  if(!reader.model)reader.model={}
+  if(!reader.properties)reader.properties={model:{}}
+  for await(const worksheet of reader)yield{name:worksheet.name,rows:worksheet}
+}
+export async function parseKpiB13(buffer,expectedRegion=null){
+  const rows=[],issues=[];let sheetName=null,columns=null,worksheets=0
+  const sheets=buffer.length>KPI_STREAM_THRESHOLD_BYTES?streamedSheets(buffer):loadedSheets(buffer)
+  try{
+    for await(const sheet of sheets){
+      worksheets++
+      // Setelah header ditemukan, sheet lain tetap harus dikonsumsi agar stream selesai.
+      if(columns){for await(const _ of sheet.rows){}continue}
+      let headerRow=0
+      for await(const row of sheet.rows){
+        if(!columns){
+          if(row.number>25)continue
+          const mapped={};row.eachCell((cell,column)=>mapped[key(scalar(cell.value))]=column)
+          if(REQUIRED_HEADERS.every(name=>mapped[name])){columns=mapped;headerRow=row.number;sheetName=sheet.name||null}
+          continue
+        }
+        if(row.number<=headerRow)continue
+        const get=(...names)=>names.map(name=>columns[name]&&scalar(row.getCell(columns[name]).value)).find(value=>value!==null&&value!==undefined&&value!=='')??''
+        const index=row.number,nop=canonicalNop(get('NOP')),sow=normalizeComponent(get('SOWNUM')),level=severity(get('SEVERITY')),mttr=number(get('MTTRHOURS'))
+        if(!nop||!sow||!level||mttr===null){if(issues.length<500)issues.push({row:index,message:!nop?'NOP tidak dikenali':!sow?'SOW Num tidak dikenali':!level?'Severity tidak dikenali':'MTTR (Hours) tidak valid'});continue}
+        const occurred_at=dateValue(get('DATEOCCURED')),period=occurred_at?occurred_at.slice(0,7):null
+        rows.push({nop,component:sow,severity:level,mttr_hours:mttr,period,ticket_number:String(get('WOTICKETNO','INAPNO')).trim(),inap_no:String(get('INAPNO')).trim(),wo_ticket_no:String(get('WOTICKETNO')).trim(),site:String(get('SITE')).trim(),site_name:String(get('SITENAME')).trim(),sla:String(get('SLA')).trim(),occurred_at,cleared_at:dateValue(get('CLEAREDTIME','SITECLEAREDON')),fault_level:String(get('FAULTLEVEL')).trim(),root_cause:String(get('ROOTCAUSECATEGORY','ROOTCAUSE1','ROOTCAUSE2')).trim(),root_cause_category:String(get('ROOTCAUSECATEGORY')).trim(),root_cause_1:String(get('ROOTCAUSE1')).trim(),root_cause_2:String(get('ROOTCAUSE2')).trim(),pic:String(get('PICNAME')).trim(),source_row:index})
+      }
+    }
+  }catch{throw Object.assign(new Error('File KPIData_B1-3 tidak dapat dibaca.'),{status:422})}
+  if(!worksheets)throw Object.assign(new Error('File KPIData_B1-3 tidak dapat dibaca.'),{status:422})
+  if(!columns)throw Object.assign(new Error(`Header KPIData_B1-3 tidak lengkap: ${REQUIRED_HEADERS.join(', ')}`),{status:422})
   if(!rows.length){const summary=Object.entries(issues.reduce((result,item)=>{result[item.message]=(result[item.message]||0)+1;return result},{})).map(([message,count])=>`${message}: ${count}`).join('; ');throw Object.assign(new Error(`Tidak ada baris KPIData B.1-B.3 yang valid.${summary?' '+summary:''}`),{status:422})}
   if(expectedRegion){
     const allowed=new Set(REGION_NOPS[expectedRegion]||[]),outside=[...new Set(rows.filter(row=>!allowed.has(row.nop)).map(row=>row.nop))]
@@ -50,7 +84,7 @@ export async function parseKpiB13(buffer,expectedRegion=null){
     if(outside.length)throw Object.assign(new Error(`Isi file tidak sesuai ${expectedRegion}: ditemukan ${outside.join(', ')}.`),{status:422})
   }
   const sourceDates=rows.map(row=>String(row.occurred_at||'').slice(0,10)).filter(value=>/^\d{4}-\d{2}-\d{2}$/.test(value)).sort()
-  return {rows,row_count:rows.length,issues,sheet:sheet.name,regional:expectedRegion,periods:[...new Set(rows.map(row=>row.period).filter(Boolean))].sort(),date_start:sourceDates[0]||null,date_end:sourceDates.at(-1)||null}
+  return {rows,row_count:rows.length,issues,sheet:sheetName,regional:expectedRegion,periods:[...new Set(rows.map(row=>row.period).filter(Boolean))].sort(),date_start:sourceDates[0]||null,date_end:sourceDates.at(-1)||null}
 }
 
 export function buildKpiB13Summaries(rows,nopNames,period=null){

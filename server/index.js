@@ -30,6 +30,13 @@ const app=express(), upload=multer({
   limits:{fileSize:25*1024*1024},
   fileFilter:synchronousUploadFilter
 })
+// Sumber PM Site (terutama KPIData B.1-B.3 satu tahun) bisa 60-80 MB.
+const sourceUploadMaxMb=Number(process.env.SOURCE_UPLOAD_MAX_MB)||150
+const sourceUpload=multer({
+  storage:multer.memoryStorage(),
+  limits:{fileSize:sourceUploadMaxMb*1024*1024},
+  fileFilter:synchronousUploadFilter
+})
 const evidenceUpload=multer({
   storage:multer.memoryStorage(),
   limits:{fileSize:8*1024*1024,files:50},
@@ -306,7 +313,7 @@ app.post('/api/punchlist/export.xlsx',asyncHandler(async(req,res)=>{
 app.post('/api/punchlist/classify-others',externalCallLimit,asyncHandler(async(req,res)=>res.json(await classifyOtherPunchlistNotes(await punchlistSourceData(req.body||{}),req.body||{},req.body?.limit))))
 app.put('/api/punchlist/classification',asyncHandler(async(req,res)=>res.json(await savePunchlistManualClassification(await punchlistSourceData(req.body||{}),req.body||{}))))
 app.put('/api/punchlist/:siteId',asyncHandler(async(req,res)=>{const saved=await savePunchlistNote(req.params.siteId,req.body);queuePunchlistAutoClassification(req.body||{},['review_l1']);res.json(saved)}))
-app.post('/api/pm-site/sources/:kind',upload.single('file'),asyncHandler(async(req,res)=>{assertXlsx(req.file);assertDate(req.body.upload_date);const kinds=['master','ggr','inap','swfm','kpi_b13_r01','kpi_b13_r02','kpi_b13_r10'];if(!kinds.includes(req.params.kind))throw new HttpError(422,'Jenis sumber upload tidak valid.');const regionByKind={kpi_b13_r01:'R01_Sumbagut',kpi_b13_r02:'R02_Sumbagsel',kpi_b13_r10:'R10_Sumbagteng'},region=regionByKind[req.params.kind];const dataset=region?await parseKpiB13(req.file.buffer,region):await enrichGensetSource(req.file.buffer,req.params.kind,await parseSiteSource(req.file.buffer,req.params.kind));res.json(await saveSiteSource(req.params.kind,req.file.originalname,req.body.upload_date,dataset))}))
+app.post('/api/pm-site/sources/:kind',sourceUpload.single('file'),asyncHandler(async(req,res)=>{assertXlsx(req.file);assertDate(req.body.upload_date);const kinds=['master','ggr','inap','swfm','kpi_b13_r01','kpi_b13_r02','kpi_b13_r10'];if(!kinds.includes(req.params.kind))throw new HttpError(422,'Jenis sumber upload tidak valid.');const regionByKind={kpi_b13_r01:'R01_Sumbagut',kpi_b13_r02:'R02_Sumbagsel',kpi_b13_r10:'R10_Sumbagteng'},region=regionByKind[req.params.kind];const dataset=region?await parseKpiB13(req.file.buffer,region):await enrichGensetSource(req.file.buffer,req.params.kind,await parseSiteSource(req.file.buffer,req.params.kind));res.json(await saveSiteSource(req.params.kind,req.file.originalname,req.body.upload_date,dataset))}))
 app.get('/api/pm-site/detail',asyncHandler(async(req,res)=>{const data=await preventiveSourceData(req.query,{includePunchlist:true}),pm=data.pm?.find(row=>row.maintenance_kind==='site'&&workOrderKey(row)===req.query.id);if(!pm)throw new HttpError(404,'Pekerjaan PM Site tidak ditemukan.');res.json(analyzeSite(pm,data))}))
 app.put('/api/pm-site/evaluation',asyncHandler(async(req,res)=>{const data=await preventiveSourceData(req.body,{includePunchlist:true}),pm=data.pm?.find(row=>row.maintenance_kind==='site'&&workOrderKey(row)===req.body.id);if(!pm)throw new HttpError(404,'Pekerjaan PM Site tidak ditemukan.');res.json(await saveEvaluation(pm,req.body))}))
 
@@ -475,7 +482,7 @@ export function ticketComponents(row){
   if(/\bP1\b/.test(fault))return ['B_2.3']
   return []
 }
-app.use((error,_req,res,_next)=>{const status=error.status||(error instanceof ValidationError?422:/belum dikonfigurasi|Database|Gemini|connect|fetch/i.test(error.message)?503:500);if(status>=500)console.error(error);res.status(status).json({detail:error.message||'Terjadi kesalahan pada server.'})})
+app.use((error,_req,res,_next)=>{if(error?.code==='LIMIT_FILE_SIZE'){res.status(413).json({detail:'Ukuran file melebihi batas upload.'});return}const status=error.status||(error instanceof ValidationError?422:/belum dikonfigurasi|Database|Gemini|connect|fetch/i.test(error.message)?503:500);if(status>=500)console.error(error);res.status(status).json({detail:error.message||'Terjadi kesalahan pada server.'})})
 
 const databaseReady=fs.mkdir(RUNS_DIR,{recursive:true})
   .then(()=>initDb(SERVER_DIR))

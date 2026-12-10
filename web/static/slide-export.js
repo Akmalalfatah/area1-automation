@@ -2,7 +2,7 @@
    di-copy-paste ke PowerPoint. Gambar digambar dari data (SVG -> canvas), bukan
    screenshot DOM, sehingga hasilnya tajam dan konsisten di semua browser. */
 (() => {
-  const W = 1920, H = 1080, FONT = "'Segoe UI', Arial, Helvetica, sans-serif";
+  const W = 1920, H = 1080, FONT = "Poppins, 'Segoe UI', Arial, Helvetica, sans-serif";
   const NAVY = '#17365D', INK = '#1E2B3C', MUTED = '#5B6B7F', LINE = '#D6DEE8', GOOD = '#1E8E5A', BAD = '#C62828';
   const esc = v => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const num = (v, d = 0) => Number(v || 0).toLocaleString('id-ID', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -22,55 +22,64 @@ ${text(56, H - 26, footer, { size: 16, fill: MUTED })}
 ${text(W - 56, H - 26, 'A1 Operations Command Center · ' + today(), { size: 16, fill: MUTED, anchor: 'end' })}
 </svg>`;
 
-  /* ---------- MTTR B.1: 4 pilar severity ---------- */
+  /* ---------- MTTR B.1: 4 kotak grafik per severity ---------- */
+  // Gaya mengikuti website: latar abu kebiruan, kartu putih bergaris tipis, sudut
+  // siku (tanpa radius), label kapital berjarak, warna navy situs.
+  const SITE = { bg: '#EBF0F6', card: '#FFFFFF', border: '#D5DFEB', navy: '#173E68', muted: '#62748A', grid: '#E6ECF3', good: '#0B8A5B', bad: '#C34451' };
   const SEVERITY_STYLE = { CRITICAL: ['Critical', '#B71C1C'], MAJOR: ['Major', '#E65100'], MINOR: ['Minor', '#B7860B'], LOW: ['Low', '#1565C0'] };
-  const HALO = 'stroke="#FFFFFF" stroke-width="7" stroke-linejoin="round" paint-order="stroke"';
-  const MONTH_COLORS = ['#BBD3EC', '#8FB5DE', '#5B93CC', '#2F6FB0', '#1F5590', '#123A66'];
+  const halo = width => `stroke="#FFFFFF" stroke-width="${width}" stroke-linejoin="round" paint-order="stroke"`;
+  // Campur warna dengan putih: t=0 warna asli, t=1 putih. Bulan lama lebih terang, bulan terbaru paling pekat.
+  const tint = (hex, t) => '#' + [1, 3, 5].map(i => Math.round(parseInt(hex.slice(i, i + 2), 16) + (255 - parseInt(hex.slice(i, i + 2), 16)) * t).toString(16).padStart(2, '0')).join('');
+  const monthShades = (hex, count) => Array.from({ length: count }, (_, i) => tint(hex, count > 1 ? 0.55 * (count - 1 - i) / (count - 1) : 0));
+  const spaced = spacing => `letter-spacing="${spacing}"`;
   function mttrSvg(payload) {
-    const months = payload.months || [], count = months.length, colors = MONTH_COLORS.slice(MONTH_COLORS.length - count);
-    const regions = payload.regions || [], top = 222, pillarH = 790, gap = 28, pillarW = (W - 112 - gap * 3) / 4;
-    let body = '';
-    // Legend
-    let lx = 56;
-    body += text(lx, 184, 'Bulan:', { size: 18, weight: 600, fill: MUTED }); lx += 70;
-    months.forEach((m, i) => { body += `<rect x="${lx}" y="168" width="22" height="22" rx="4" fill="${colors[i]}"/>` + text(lx + 30, 186, monthLabel(m.period), { size: 18, weight: 600 }); lx += 150; });
-    body += `<rect x="${lx + 10}" y="168" width="22" height="22" rx="4" fill="#CBD2DB"/>` + text(lx + 40, 186, 'Target SLA', { size: 18, weight: 600 });
-    body += text(W - 56, 186, 'Angka = MTTR P90 (jam) · hijau = tercapai, merah = melebihi target', { size: 17, fill: MUTED, anchor: 'end' });
+    const months = payload.months || [], count = months.length, regions = payload.regions || [];
+    const margin = 36, gap = 24, cardW = (W - margin * 2 - gap) / 2, cardH = (H - margin * 2 - gap) / 2;
+    const range = count ? (count > 1 ? `${monthLabel(months[0].period)} – ${monthLabel(months[count - 1].period)}` : monthLabel(months[0].period)) : '';
+    let body = `<rect width="${W}" height="${H}" fill="${SITE.bg}"/>`;
     payload.severities.forEach((severity, si) => {
-      const [label, color] = SEVERITY_STYLE[severity] || [severity, NAVY], target = payload.targets[severity], x = 56 + si * (pillarW + gap);
-      body += `<rect x="${x}" y="${top}" width="${pillarW}" height="${pillarH}" rx="14" fill="#FFFFFF" stroke="${LINE}" stroke-width="2"/>`;
-      body += `<path d="M${x} ${top + 14}a14 14 0 0 1 14-14h${pillarW - 28}a14 14 0 0 1 14 14v70h-${pillarW}z" fill="${color}"/>`;
-      body += text(x + 24, top + 50, label.toUpperCase(), { size: 32, weight: 800, fill: '#FFFFFF' });
-      body += text(x + pillarW - 24, top + 50, `SLA ≤ ${num(target)} jam`, { size: 22, weight: 700, fill: '#FFFFFF', anchor: 'end' });
-      // Skala bersama per pilar agar bar antar regional sebanding.
+      const [label, color] = SEVERITY_STYLE[severity] || [severity, SITE.navy], target = payload.targets[severity], colors = monthShades(color, count);
+      const x = margin + (si % 2) * (cardW + gap), y = margin + Math.floor(si / 2) * (cardH + gap);
+      // Kartu
+      body += `<rect x="${x}" y="${y}" width="${cardW}" height="${cardH}" fill="${SITE.card}" stroke="${SITE.border}" stroke-width="1.5"/>`;
+      body += `<rect x="${x}" y="${y}" width="${cardW}" height="6" fill="${color}"/>`;
+      body += text(x + 28, y + 50, `MTTR P90 B.1 · ${label.toUpperCase()}`, { size: 24, weight: 700, fill: SITE.navy, extra: spaced(1.2) });
+      body += text(x + 28, y + 78, `${range} · angka hijau = tercapai, merah = melewati target`, { size: 15, fill: SITE.muted });
+      const badge = `TARGET SLA ≤ ${num(target)} JAM`, badgeW = badge.length * 10.2 + 28;
+      body += `<rect x="${x + cardW - 28 - badgeW}" y="${y + 28}" width="${badgeW}" height="34" fill="${tint(color, 0.88)}" stroke="${tint(color, 0.6)}" stroke-width="1"/>`;
+      body += text(x + cardW - 28 - badgeW / 2, y + 51, badge, { size: 14, weight: 700, fill: color, anchor: 'middle', extra: spaced(1) });
+      body += `<line x1="${x}" x2="${x + cardW}" y1="${y + 98}" y2="${y + 98}" stroke="${SITE.border}" stroke-width="1.5"/>`;
+      // Area grafik
+      // Kolom kiri (gutter) untuk label jam pada garis target.
+      const gutter = 76, innerX = x + 20 + gutter, innerW = cardW - 40 - gutter, groupW = innerW / Math.max(1, regions.length);
+      const slot = (groupW - 16) / Math.max(1, count), bw = slot * 0.74, rotate = slot < 46;
+      const fs = rotate ? Math.max(12, Math.min(16, slot * 0.62)) : Math.max(14, Math.min(19, slot / 3));
       const values = [target];
       months.forEach(m => regions.forEach(r => { const v = m.regions?.[r]?.severities?.[severity]?.p90; if (v != null) values.push(v); }));
-      const max = Math.max(...values) * 1.05 || 1, labelW = 96, valueW = 118, barX = x + 20 + labelW, barW = pillarW - 40 - labelW - valueW;
-      const groupTop = top + 104, groupH = (pillarH - 120) / Math.max(1, regions.length), rowH = Math.min(50, (groupH - 46) / (count + 1)), barH = rowH * 0.72;
+      const max = Math.max(...values) * (rotate ? 1.3 : 1.14) || 1;
+      const plotTop = y + 98 + 26, base = y + cardH - 62, plotH = base - plotTop, yOf = v => base - plotH * v / max;
       regions.forEach((region, ri) => {
-        const gy = groupTop + ri * groupH;
-        if (ri) body += `<line x1="${x + 20}" x2="${x + pillarW - 20}" y1="${gy - 8}" y2="${gy - 8}" stroke="${LINE}" stroke-width="1.5"/>`;
-        body += text(x + 20, gy + 22, regionLabel(region), { size: 21, weight: 700, fill: NAVY });
-        const rowsTop = gy + 36, targetX = barX + barW * target / max;
-        // Garis acuan target digambar lebih dulu agar label tetap terbaca di atasnya.
-        body += `<line x1="${targetX}" x2="${targetX}" y1="${rowsTop - 4}" y2="${rowsTop + (count + 1) * rowH}" stroke="#7B8794" stroke-width="2" stroke-dasharray="6 5"/>`;
-        // Bar target SLA
-        body += text(x + 20, rowsTop + barH * 0.75, 'Target', { size: 16, weight: 600, fill: MUTED });
-        body += `<rect x="${barX}" y="${rowsTop}" width="${Math.max(2, barW * target / max)}" height="${barH}" rx="4" fill="#CBD2DB"/>`;
-        body += text(barX + barW * target / max + 8, rowsTop + barH * 0.75, `${num(target, 2)} jam`, { size: 17, weight: 700, fill: MUTED, extra: HALO });
+        const gx = innerX + ri * groupW, bx0 = gx + 8;
+        if (ri) body += `<line x1="${gx}" x2="${gx}" y1="${plotTop}" y2="${base + 48}" stroke="${SITE.grid}" stroke-width="1.5"/>`;
         months.forEach((m, mi) => {
-          const y = rowsTop + (mi + 1) * rowH, item = m.regions?.[region]?.severities?.[severity];
-          body += text(x + 20, y + barH * 0.75, monthLabel(m.period).replace(/ \d{2}(\d{2})$/, " '$1"), { size: 16, weight: 600, fill: MUTED });
-          if (!item || item.p90 == null) { body += text(barX, y + barH * 0.75, 'Tidak ada data', { size: 16, fill: '#9AA6B4', extra: 'font-style="italic" ' + HALO }); return; }
-          const w = Math.max(3, barW * item.p90 / max), ok = item.p90 <= target;
-          body += `<rect x="${barX}" y="${y}" width="${w}" height="${barH}" rx="4" fill="${colors[mi]}"/>`;
-          body += text(barX + w + 8, y + barH * 0.75, `${num(item.p90, 2)} jam`, { size: 18, weight: 800, fill: ok ? GOOD : BAD, extra: HALO });
+          const item = m.regions?.[region]?.severities?.[severity], bx = bx0 + mi * slot + (slot - bw) / 2, cx = bx + bw / 2;
+          body += text(cx, base + 20, MONTHS[Number(String(m.period).split('-')[1]) - 1], { size: Math.min(14, slot * 0.44), weight: 500, fill: SITE.muted, anchor: 'middle' });
+          if (!item || item.p90 == null) { body += text(cx, base - 8, '–', { size: fs + 2, weight: 700, fill: '#A3B1C2', anchor: 'middle' }); return; }
+          const by = Math.min(base - 2, yOf(item.p90)), tone = item.p90 <= target ? SITE.good : SITE.bad;
+          body += `<rect x="${bx}" y="${by}" width="${bw}" height="${base - by}" fill="${colors[mi]}"/>`;
+          if (rotate) body += text(cx + fs * 0.36, by - 6, num(item.p90, 2), { size: fs, weight: 700, fill: tone, extra: `transform="rotate(-90 ${cx + fs * 0.36} ${by - 6})" ` + halo(5) });
+          else body += text(cx, by - 8, num(item.p90, 2), { size: fs, weight: 700, fill: tone, anchor: 'middle', extra: halo(6) });
         });
+        body += text(gx + groupW / 2, base + 46, regionLabel(region).toUpperCase(), { size: 15, weight: 700, fill: SITE.navy, anchor: 'middle', extra: spaced(1.2) });
       });
+      // Garis target di atas bar agar batasnya tetap terlihat.
+      const ty = yOf(target);
+      body += `<line x1="${x + 20 + gutter - 6}" x2="${innerX + innerW}" y1="${ty}" y2="${ty}" stroke="${SITE.navy}" stroke-opacity="0.6" stroke-width="1.6" stroke-dasharray="7 5"/>`;
+      body += `<rect x="${x + 16}" y="${ty - 15}" width="${gutter - 2}" height="30" fill="${SITE.navy}"/>`;
+      body += text(x + 16 + (gutter - 2) / 2, ty + 5.5, `${num(target)} jam`, { size: 15, weight: 700, fill: '#FFFFFF', anchor: 'middle' });
+      body += `<line x1="${innerX}" x2="${innerX + innerW}" y1="${base}" y2="${base}" stroke="#9AA9BA" stroke-width="1.5"/>`;
     });
-    const range = count ? `${monthLabel(months[0].period)} – ${monthLabel(months[count - 1].period)}` : '';
-    return frame('MTTR P90 B.1 · ' + (payload.label || 'Restoration Impact Service Incident Alarm'), `Pencapaian per Severity vs Target SLA · 3 Regional · ${range}`, body,
-      'Sumber: KPIData B.1–B.3 (utama), Ticket SWFM (fallback) · P90 = PERCENTILE.INC 0,9 seluruh ticket regional');
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${body}</svg>`;
   }
 
   /* ---------- Tabel + KPI tile (Productivity PIC) ---------- */
@@ -111,7 +120,26 @@ ${text(W - 56, H - 26, 'A1 Operations Command Center · ' + today(), { size: 16,
   }
 
   /* ---------- Render / copy / download ---------- */
-  function toPng(svg, scale = 2) {
+  // Gambar SVG di dalam <img> tidak bisa memakai web font halaman, jadi Poppins
+  // (font website) disematkan sebagai data URL. Bila gagal (offline), gambar
+  // tetap dibuat dengan font cadangan.
+  let fontCssPromise;
+  const toDataUrl = blob => new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(blob); });
+  function embeddedFontCss() {
+    if (!fontCssPromise) fontCssPromise = (async () => {
+      const css = await (await fetch('https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;700&display=swap')).text();
+      const blocks = css.match(/\/\* latin \*\/\s*@font-face\s*\{[^}]*\}/g) || [];
+      const embedded = await Promise.all(blocks.map(async block => {
+        const url = (block.match(/url\((https:[^)]+)\)/) || [])[1];
+        return url ? block.replace(url, await toDataUrl(await (await fetch(url)).blob())) : '';
+      }));
+      return embedded.join('\n');
+    })().catch(() => '');
+    return fontCssPromise;
+  }
+  async function toPng(svg, scale = 2) {
+    const fontCss = await embeddedFontCss();
+    if (fontCss) svg = svg.replace(/^(<svg[^>]*>)/, `$1<defs><style>${fontCss}</style></defs>`);
     return new Promise((resolve, reject) => {
       const image = new Image();
       image.onload = () => {
@@ -181,7 +209,7 @@ ${text(W - 56, H - 26, 'A1 Operations Command Center · ' + today(), { size: 16,
       const h = React.createElement, s = this.state;
       const controls = h(React.Fragment || 'span', null,
         h('label', null, h('span', null, 'Bulan terakhir'), h('input', { type: 'month', value: s.end, onChange: e => e.target.value && this.setState({ end: e.target.value }, () => this.load()) })),
-        h('label', null, h('span', null, 'Bandingkan'), h('select', { value: s.months, onChange: e => this.setState({ months: Number(e.target.value) }, () => this.load()) }, [2, 3, 4, 6].map(v => h('option', { key: v, value: v }, v + ' bulan')))));
+        h('label', null, h('span', null, 'Bandingkan'), h('select', { value: s.months, onChange: e => this.setState({ months: Number(e.target.value) }, () => this.load()) }, [2, 3, 4, 6, 9, 12].map(v => h('option', { key: v, value: v }, v + ' bulan')))));
       return h(SlideDialog, { title: 'Slide MTTR B.1 per Severity', controls, loading: s.loading, error: s.error, svg: s.payload ? mttrSvg(s.payload) : '', filename: `MTTR-B1-Severity_${s.end}.png`, onClose: this.props.onClose });
     }
   }
