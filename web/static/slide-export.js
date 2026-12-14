@@ -1,8 +1,9 @@
-/* Slide export: membuat gambar 16:9 resolusi tinggi (3840x2160) yang siap
+/* Slide export: membuat gambar resolusi tinggi (3840x1860, rasio area konten slide) yang siap
    di-copy-paste ke PowerPoint. Gambar digambar dari data (SVG -> canvas), bukan
    screenshot DOM, sehingga hasilnya tajam dan konsisten di semua browser. */
 (() => {
-  const W = 1920, H = 1080, FONT = "Poppins, 'Segoe UI', Arial, Helvetica, sans-serif";
+  const W = 1920, H = 930, // rasio 2,06:1 = ukuran area konten template slide Telkomsel
+  FONT = "Poppins, 'Segoe UI', Arial, Helvetica, sans-serif";
   const NAVY = '#17365D', INK = '#1E2B3C', MUTED = '#5B6B7F', LINE = '#D6DEE8', GOOD = '#1E8E5A', BAD = '#C62828';
   const esc = v => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const num = (v, d = 0) => Number(v || 0).toLocaleString('id-ID', { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -34,9 +35,9 @@ ${text(W - 56, H - 26, 'A1 Operations Command Center · ' + today(), { size: 16,
   const spaced = spacing => `letter-spacing="${spacing}"`;
   function mttrSvg(payload) {
     const months = payload.months || [], count = months.length, regions = payload.regions || [];
-    const margin = 36, gap = 24, cardW = (W - margin * 2 - gap) / 2, cardH = (H - margin * 2 - gap) / 2;
+    const margin = 2, gap = 24, cardW = (W - margin * 2 - gap) / 2, cardH = (H - margin * 2 - gap) / 2;
     const range = count ? (count > 1 ? `${monthLabel(months[0].period)} – ${monthLabel(months[count - 1].period)}` : monthLabel(months[0].period)) : '';
-    let body = `<rect width="${W}" height="${H}" fill="${SITE.bg}"/>`;
+    let body = ''; // transparan: tanpa latar abu-abu di antara kotak
     payload.severities.forEach((severity, si) => {
       const [label, color] = SEVERITY_STYLE[severity] || [severity, SITE.navy], target = payload.targets[severity], colors = monthShades(color, count);
       const x = margin + (si % 2) * (cardW + gap), y = margin + Math.floor(si / 2) * (cardH + gap);
@@ -172,14 +173,14 @@ ${text(W - 56, H - 26, 'A1 Operations Command Center · ' + today(), { size: 16,
       this.setState({ busy: kind, message: '', error: '' });
       try {
         if (kind === 'copy') { await copyPng(svg); this.setState({ message: 'Gambar tersalin. Tempel (Ctrl+V) langsung di slide PowerPoint.' }); }
-        else { await downloadPng(svg, this.props.filename || 'slide.png'); this.setState({ message: 'PNG 3840×2160 diunduh.' }); }
+        else { await downloadPng(svg, this.props.filename || 'slide.png'); this.setState({ message: 'PNG 3840×1860 diunduh.' }); }
       } catch (e) { this.setState({ error: e.message }); } finally { this.setState({ busy: '' }); }
     }
     render() {
       const h = React.createElement, p = this.props, s = this.state;
       return h('div', { className: 'a1-slide-backdrop', onClick: e => { if (e.target === e.currentTarget) p.onClose(); } },
         h('section', { className: 'a1-slide-dialog', role: 'dialog', 'aria-modal': true, 'aria-label': p.title, tabIndex: -1, ref: el => { this.root = el; } },
-          h('header', { className: 'a1-slide-head' }, h('div', null, h('h2', null, p.title), h('p', null, 'Resolusi 3840×2160 (16:9). Copy lalu paste ke PowerPoint, atau unduh sebagai PNG.')),
+          h('header', { className: 'a1-slide-head' }, h('div', null, h('h2', null, p.title), h('p', null, 'Resolusi 3840×1860 (pas area konten slide). Copy lalu paste ke PowerPoint, atau unduh sebagai PNG.')),
             h('button', { type: 'button', className: 'a1-slide-close', onClick: p.onClose, 'aria-label': 'Tutup' }, '×')),
           p.controls ? h('div', { className: 'a1-slide-controls' }, p.controls) : null,
           h('div', { className: 'a1-slide-preview', 'aria-busy': !!p.loading },
