@@ -56,3 +56,11 @@
 .prod-breadcrumb>span[aria-hidden]{color:#9AA6B4}
 .prod-breadcrumb button{text-decoration:underline;text-underline-offset:3px}
 
+/* Kolom Anomali RH: angka bisa diklik menuju penjelasan anomali */
+.prod-table .prod-anomaly-link,.prod-anomaly-link{background:#fff0f2!important;border:1px solid #f1c3c9!important;box-shadow:none!important;padding:4px 12px!important;min-height:0!important;color:#C34451!important;font-weight:700!important;text-decoration:underline;cursor:pointer;border-radius:0!important}
+.prod-anomaly-link:hover{color:#8f2531}
+.prod-anomaly-count{color:#C34451;font-weight:700}
+.prod-muted{color:#8a98aa}
+.prod-anomaly-section{display:flex;justify-content:space-between;align-items:center;gap:16px;margin:12px 0;padding:12px 16px;background:#fff0f2;border-left:4px solid #C34451}
+.prod-anomaly-section p{margin:4px 0 0;color:#62748a;font-size:13px}
+.prod-anomaly-list{margin:8px 0 0;padding-left:18px;font-size:13px;color:#1e2b3c}.prod-anomaly-list li{margin:2px 0}
