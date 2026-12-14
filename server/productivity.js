@@ -230,23 +230,46 @@ export async function productivityHierarchy(query={}){
   return{...responseMeta(c),regional:regionalFilter,nop:nopFilter,regions,nops,pics}
 }
 export async function productivityWorkbook(query={}){
-  const data=await productivityHierarchy(query),book=new ExcelJS.Workbook(),sheet=book.addWorksheet('Productivity PIC',{views:[{state:'frozen',ySplit:3}]})
-  book.creator='A1 Operations Command Center'
-  const navy='FF17365D',light='FFE8EEF6',border={style:'thin',color:{argb:'FFD3DCE7'}}
-  sheet.columns=[{width:18},{width:22},{width:34},{width:14},{width:14},{width:16},{width:12},{width:12},{width:16},{width:12}]
-  sheet.mergeCells('A1:J1');Object.assign(sheet.getCell('A1'),{value:'DAILY PRODUCTIVITY PIC',font:{name:'Arial',size:16,bold:true,color:{argb:'FFFFFFFF'}},fill:{type:'pattern',pattern:'solid',fgColor:{argb:navy}},alignment:{vertical:'middle',horizontal:'left',indent:1}});sheet.getRow(1).height=30
-  sheet.mergeCells('A2:J2');Object.assign(sheet.getCell('A2'),{value:`Periode ${data.date_from} s.d. ${data.date_to} · Jenis PIC ${data.role==='all'?'Semua':data.role}${data.regional?' · '+data.regional:''}${data.nop?' · NOP '+data.nop:''}`,font:{name:'Arial',size:10,bold:true,color:{argb:'FF42536A'}}})
-  const metricHeaders=['Total PIC','PIC Beraktivitas','Take Over','Check-in / Visit','Backup','Backup %','Running Hours','Anomali RH']
-  const metricValues=r=>[r.total_pics,r.active_pics,r.take_over,r.check_in,r.backup,r.backup_percent===null?null:r.backup_percent/100,r.rh,r.anomalies]
-  const section=(title,headers,rows,numberFrom)=>{
-    sheet.addRow([]);const titleRow=sheet.addRow([title]);sheet.mergeCells(titleRow.number,1,titleRow.number,10);titleRow.getCell(1).font={name:'Arial',size:12,bold:true,color:{argb:navy}};titleRow.height=22
-    const head=sheet.addRow(headers);head.eachCell(cell=>{cell.font={name:'Arial',size:10,bold:true,color:{argb:'FFFFFFFF'}};cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:'FF29496C'}};cell.alignment={vertical:'middle',horizontal:'center',wrapText:true};cell.border={top:border,bottom:border,left:border,right:border}});head.height=30
-    rows.forEach((values,index)=>{const row=sheet.addRow(values);row.eachCell({includeEmpty:true},(cell,col)=>{if(col>headers.length)return;cell.font={name:'Arial',size:10};cell.border={top:border,bottom:border,left:border,right:border};if(index%2)cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:light}};if(col>=numberFrom){cell.alignment={horizontal:'right'};const header=headers[col-1];cell.numFmt=header==='Backup %'?'0.0%':header==='Running Hours'?'#,##0.00':'#,##0'}})})
-    if(!rows.length){const row=sheet.addRow(['Tidak ada data pada filter ini.']);sheet.mergeCells(row.number,1,row.number,headers.length);row.getCell(1).font={name:'Arial',size:10,italic:true,color:{argb:'FF6B7A8C'}}}
+  // Sheet 1 ringkasan regional, sheet 2 perbandingan MBP vs TS per regional
+  // (tabel MBP di atas, TS langsung di bawah tanpa baris kosong), lalu detail
+  // NOP dan PIC di sheet berikutnya.
+  const [data,mbp,ts]=await Promise.all([productivityHierarchy(query),productivityHierarchy({...query,role:'MBP'}),productivityHierarchy({...query,role:'TS'})])
+  const book=new ExcelJS.Workbook();book.creator='A1 Operations Command Center'
+  const light='FFE8EEF6'
+  // Tanpa desain: tidak ada judul, border, atau ukuran font khusus; hanya warna isi sel.
+  const newSheet=(name,_title,widths)=>{const sheet=book.addWorksheet(name);sheet.columns=widths.map(width=>({width}));return sheet}
+  const numFmt=header=>header==='Backup %'?'0.0%':header==='Running Hours'?'#,##0.00':'#,##0'
+  const paint=(cell,bg,color)=>{cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:bg}};if(color)cell.font={color:{argb:color}}}
+  const band=(sheet,label,width,color)=>{const row=sheet.addRow([label]);for(let col=1;col<=width;col++)paint(row.getCell(col),color,'FFFFFFFF')}
+  const table=(sheet,headers,rows,numberFrom,{total=null}={})=>{
+    const head=sheet.addRow(headers);for(let col=1;col<=headers.length;col++)paint(head.getCell(col),'FF29496C','FFFFFFFF')
+    const all=total?[...rows,total]:rows
+    all.forEach((values,index)=>{const isTotal=total&&index===rows.length,row=sheet.addRow(values);for(let col=1;col<=headers.length;col++){const cell=row.getCell(col);if(isTotal)paint(cell,'FFD9E2EE');else if(index%2)paint(cell,light);if(col>=numberFrom)cell.numFmt=numFmt(headers[col-1])}})
+    if(!rows.length)sheet.addRow(['Tidak ada data pada filter ini.'])
   }
-  section('1. RINGKASAN PER REGIONAL',['Regional',...metricHeaders],data.regions.map(r=>[r.regional,...metricValues(r)]),2)
-  section('2. RINGKASAN PER NOP (Regional > NOP)',['Regional','NOP',...metricHeaders],data.nops.map(r=>[r.regional,r.nop,...metricValues(r)]),3)
-  section('3. DETAIL PIC (Regional > NOP > PIC)',['Regional','NOP','PIC','Jenis PIC','Take Over','Check-in / Visit','Backup','Backup %','Running Hours','Anomali RH'],data.pics.map(r=>[r.regional,r.nop,r.pic,r.role.split(' / ').map(x=>x==='unmapped'?'Belum dipetakan':x).join(' / '),r.take_over,r.check_in,r.backup,r.backup_percent===null?null:r.backup_percent/100,r.rh,r.anomalies]),5)
-  sheet.pageSetup={orientation:'landscape',fitToPage:true,fitToWidth:1,fitToHeight:0}
+  const pct=r=>r.backup_percent===null||r.backup_percent===undefined?null:r.backup_percent/100
+  const metricHeaders=['Total PIC','PIC Beraktivitas','Take Over Ticket','Visit','Backup','Backup %','Running Hours']
+  const metricValues=r=>[r.total_pics,r.active_pics,r.take_over,r.check_in,r.backup,pct(r),r.rh]
+  const sum=(rows,key)=>rows.reduce((total,r)=>total+(Number(r[key])||0),0)
+  const totals=rows=>{const take=sum(rows,'take_over'),backup=sum(rows,'backup');return{total_pics:sum(rows,'total_pics'),active_pics:sum(rows,'active_pics'),take_over:take,check_in:sum(rows,'check_in'),backup,backup_percent:take?backup/take*100:null,rh:sum(rows,'rh'),anomalies:sum(rows,'anomalies')}}
+
+  // Sheet 1: ringkasan per regional
+  const summary=newSheet('Ringkasan Regional','RINGKASAN PRODUCTIVITY PIC PER REGIONAL',[20,12,16,12,16,12,12,16,13])
+  table(summary,['Regional',...metricHeaders],data.regions.map(r=>[r.regional,...metricValues(r)]),2,{total:data.regions.length?['TOTAL',...metricValues(totals(data.regions))]:null})
+
+  // Sheet 2: MBP vs TS, tabel atas dan bawah tanpa jeda
+  const compareHeaders=['Regional','PIC Beraktivitas','Take Over Ticket','Visit','Backup','Backup %','Running Hours']
+  const compareValues=r=>[r.active_pics,r.take_over,r.check_in,r.backup,pct(r),r.rh]
+  const compare=newSheet('MBP vs TS','PERBANDINGAN MBP vs TS PER REGIONAL',[20,16,12,16,12,12,16,13])
+  for(const [label,set,color] of [['MBP',mbp,'FF2F6FB0'],['TS',ts,'FFB7860B']]){
+    band(compare,label,compareHeaders.length,color)
+    table(compare,compareHeaders,set.regions.map(r=>[r.regional,...compareValues(r)]),2,{total:set.regions.length?['TOTAL',...compareValues(totals(set.regions))]:null})
+  }
+
+  // Sheet 3 dan 4: detail NOP dan PIC
+  const nops=newSheet('Per NOP','RINGKASAN PER NOP (Regional > NOP)',[20,22,12,16,12,16,12,12,16,13])
+  table(nops,['Regional','NOP',...metricHeaders],data.nops.map(r=>[r.regional,r.nop,...metricValues(r)]),3)
+  const pics=newSheet('Detail PIC','DETAIL PIC (Regional > NOP > PIC)',[20,22,34,16,12,16,12,12,16,13])
+  table(pics,['Regional','NOP','PIC','Jenis PIC','Take Over Ticket','Visit','Backup','Backup %','Running Hours'],data.pics.map(r=>[r.regional,r.nop,r.pic,r.role.split(' / ').map(x=>x==='unmapped'?'Belum dipetakan':x).join(' / '),r.take_over,r.check_in,r.backup,pct(r),r.rh]),5)
   return{book,filename:`Productivity-PIC_${data.date_from}_${data.date_to}.xlsx`}
 }

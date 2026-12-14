@@ -109,10 +109,14 @@ test('date range sums activity across days and drill-down exposes NOP and PIC le
   const nop=region.nop_summary[0].nop,pics=await p.productivityRegion('R01_Sumbagut',{date_from:'2026-09-01',date_to:'2026-09-14',nop});
   assert.equal(pics.nop,nop);assert.equal(pics.pics.reduce((a,r)=>a+r.take_over,0)<=region.nop_summary[0].take_over,true);
 });
-test('Excel export has Regional, NOP and PIC sections in hierarchy order',async()=>{
-  const {book,filename}=await p.productivityWorkbook({date_from:'2026-09-01',date_to:'2026-09-14'}),sheet=book.worksheets[0],titles=[];
-  sheet.eachRow(row=>{const v=row.getCell(1).value;if(typeof v==='string'&&/^\d\. /.test(v))titles.push(v)});
-  assert.deepEqual(titles,['1. RINGKASAN PER REGIONAL','2. RINGKASAN PER NOP (Regional > NOP)','3. DETAIL PIC (Regional > NOP > PIC)']);
+test('Excel export: ringkasan regional, MBP vs TS tanpa jeda, lalu NOP dan PIC',async()=>{
+  const {book,filename}=await p.productivityWorkbook({date_from:'2026-09-01',date_to:'2026-09-14'});
+  assert.deepEqual(book.worksheets.map(s=>s.name),['Ringkasan Regional','MBP vs TS','Per NOP','Detail PIC']);
+  const compare=book.getWorksheet('MBP vs TS'),labels=[];compare.eachRow(row=>labels.push([row.number,row.getCell(1).value]));
+  const mbpRow=labels.find(([,v])=>v==='MBP')[0],tsRow=labels.find(([,v])=>v==='TS')[0];
+  assert.equal(compare.getRow(tsRow-1).getCell(1).value,'TOTAL');
+  for(let r=mbpRow;r<tsRow;r++)assert.ok(compare.getRow(r).getCell(1).value!==null&&compare.getRow(r).getCell(1).value!==undefined,'tidak boleh ada baris kosong di antara tabel');
+  assert.deepEqual(compare.getRow(mbpRow+1).values.slice(1),['Regional','PIC Beraktivitas','Take Over Ticket','Visit','Backup','Backup %','Running Hours']);
   assert.equal(filename,'Productivity-PIC_2026-09-01_2026-09-14.xlsx');
   const scoped=await p.productivityHierarchy({date_from:'2026-09-01',date_to:'2026-09-14',regional:'R02_Sumbagsel',nop:'JAMBI'});
   assert.deepEqual(scoped.regions.map(r=>r.regional),['R02_Sumbagsel']);assert.ok(scoped.nops.every(r=>r.nop==='JAMBI'));assert.ok(scoped.pics.every(r=>r.nop==='JAMBI'));
