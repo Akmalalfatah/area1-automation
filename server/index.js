@@ -145,8 +145,13 @@ app.get('/api/runs/:id/dashboard',asyncHandler(async(req,res)=>{
   res.json(payload)
 }))
 app.get('/api/mttr-slide',asyncHandler(async(req,res)=>{
-  const months=monthRange(String(req.query.end||''),req.query.months),snapshots=new Map()
-  const rowsFor=async period=>{if(!snapshots.has(period))snapshots.set(period,siteDataForUploadMonth(period).then(({data})=>({kpiRows:combinedKpiB13Rows(data),swfmItems:swfmB1Items(data)})));return snapshots.get(period)}
+  // periods=YYYY-MM,YYYY-MM,... memilih bulan pembanding secara manual (maks 12).
+  const picked=String(req.query.periods||'').split(',').map(v=>v.trim()).filter(Boolean)
+  if(picked.some(v=>!/^\d{4}-(0[1-9]|1[0-2])$/.test(v))||picked.length>12)throw Object.assign(new Error('Bulan pembanding harus YYYY-MM, maksimal 12.'),{status:400})
+  const months=picked.length?[...new Set(picked)].sort():monthRange(String(req.query.end||''),req.query.months),snapshots=new Map()
+  // Simpan hanya SATU snapshot di memori. Snapshot satu bulan bisa ratusan MB;
+  // menyimpan semua bulan pilihan sekaligus membuat Node kehabisan heap.
+  const rowsFor=async period=>{if(!snapshots.has(period)){snapshots.clear();snapshots.set(period,await siteDataForUploadMonth(period).then(({data})=>({kpiRows:combinedKpiB13Rows(data),swfmItems:swfmB1Items(data)})))}return snapshots.get(period)}
   const result=[]
   for(const period of months){
     // Bulan yang ada di baseline tetap (file KPIData satu tahun) dipakai langsung.

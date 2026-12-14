@@ -36,7 +36,9 @@ ${text(W - 56, H - 26, 'A1 Operations Command Center · ' + today(), { size: 16,
   function mttrSvg(payload) {
     const months = payload.months || [], count = months.length, regions = payload.regions || [];
     const margin = 2, gap = 24, cardW = (W - margin * 2 - gap) / 2, cardH = (H - margin * 2 - gap) / 2;
-    const range = count ? (count > 1 ? `${monthLabel(months[0].period)} – ${monthLabel(months[count - 1].period)}` : monthLabel(months[0].period)) : '';
+    // Bulan berurutan ditulis sebagai rentang; bulan pilihan manual yang lompat ditulis satu per satu.
+    const idx = p => { const [y, m] = String(p).split('-').map(Number); return y * 12 + m; }, consecutive = months.every((m, i) => !i || idx(m.period) - idx(months[i - 1].period) === 1);
+    const range = count ? (count > 1 ? (consecutive ? `${monthLabel(months[0].period)} – ${monthLabel(months[count - 1].period)}` : months.map(m => monthLabel(m.period)).join(', ')) : monthLabel(months[0].period)) : '';
     let body = ''; // transparan: tanpa latar abu-abu di antara kotak
     payload.severities.forEach((severity, si) => {
       const [label, color] = SEVERITY_STYLE[severity] || [severity, SITE.navy], target = payload.targets[severity], colors = monthShades(color, count);
@@ -267,19 +269,28 @@ ${text(W - 56, H - 26, 'A1 Operations Command Center · ' + today(), { size: 16,
 
   /* MTTR: memuat data slide sendiri berdasarkan bulan akhir & jumlah bulan. */
   class MttrSlideDialog extends React.Component {
-    constructor(props) { super(props); this.state = { months: 3, end: props.period, payload: null, loading: true, error: '' }; }
+    constructor(props) { super(props); this.state = { months: 3, end: props.period, manual: false, picked: [], add: '', payload: null, loading: true, error: '' }; }
     componentDidMount() { this.load(); }
     async load() {
       const token = this.token = (this.token || 0) + 1; this.setState({ loading: true, error: '' });
       try {
-        const response = await fetch(`/api/mttr-slide?end=${encodeURIComponent(this.state.end)}&months=${this.state.months}`, { cache: 'no-store' }), data = await response.json();
+        const response = await fetch(this.state.manual && this.state.picked.length ? `/api/mttr-slide?periods=${encodeURIComponent(this.state.picked.join(','))}` : `/api/mttr-slide?end=${encodeURIComponent(this.state.end)}&months=${this.state.months}`, { cache: 'no-store' }), data = await response.json();
         if (!response.ok) throw new Error(data.detail || 'Data slide MTTR gagal dimuat.');
         if (token === this.token) this.setState({ payload: data, loading: false });
       } catch (e) { if (token === this.token) this.setState({ error: e.message, loading: false }); }
     }
     render() {
       const h = React.createElement, s = this.state;
-      const controls = h(React.Fragment || 'span', null,
+      const chip = { display: 'inline-flex', alignItems: 'center', gap: 4, padding: '3px 8px', border: '1px solid #C9D3DF', borderRadius: 4, fontSize: 12, marginRight: 4 };
+      const setPicked = picked => this.setState({ picked: [...new Set(picked)].sort().slice(0, 12) }, () => this.load());
+      const mode = h('label', null, h('span', null, 'Mode'), h('select', { value: s.manual ? 'manual' : 'auto', onChange: e => { const manual = e.target.value === 'manual'; this.setState({ manual, picked: manual && !s.picked.length ? (s.payload?.months || []).map(m => m.period).filter(Boolean) : s.picked }, () => this.load()); } }, h('option', { value: 'auto' }, 'Berurutan'), h('option', { value: 'manual' }, 'Pilih bulan manual')));
+      if (s.manual) {
+        const controls = h(React.Fragment || 'span', null, mode,
+          h('label', null, h('span', null, 'Tambah bulan'), h('input', { type: 'month', value: s.add, onChange: e => { const v = e.target.value; if (v) setPicked([...s.picked, v]); this.setState({ add: '' }); } })),
+          h('div', { style: { flexBasis: '100%', marginTop: 6 } }, s.picked.length ? s.picked.map(p => h('span', { key: p, style: chip }, monthLabel(p), h('button', { type: 'button', title: 'Hapus', style: { border: 0, background: 'none', cursor: 'pointer', padding: 0 }, onClick: () => setPicked(s.picked.filter(x => x !== p)) }, '×'))) : h('small', null, 'Belum ada bulan dipilih.')));
+        return h(SlideDialog, { title: 'Slide MTTR B.1 per Severity', controls, loading: s.loading, error: s.error, svg: s.payload ? mttrSvg(s.payload) : '', filename: `MTTR-B1-Severity_${s.picked.join('_') || s.end}.png`, onClose: this.props.onClose });
+      }
+      const controls = h(React.Fragment || 'span', null, mode,
         h('label', null, h('span', null, 'Bulan terakhir'), h('input', { type: 'month', value: s.end, onChange: e => e.target.value && this.setState({ end: e.target.value }, () => this.load()) })),
         h('label', null, h('span', null, 'Bandingkan'), h('select', { value: s.months, onChange: e => this.setState({ months: Number(e.target.value) }, () => this.load()) }, [2, 3, 4, 6, 9, 12].map(v => h('option', { key: v, value: v }, v + ' bulan')))));
       return h(SlideDialog, { title: 'Slide MTTR B.1 per Severity', controls, loading: s.loading, error: s.error, svg: s.payload ? mttrSvg(s.payload) : '', filename: `MTTR-B1-Severity_${s.end}.png`, onClose: this.props.onClose });
@@ -288,7 +299,7 @@ ${text(W - 56, H - 26, 'A1 Operations Command Center · ' + today(), { size: 16,
 
   /* Productivity: memuat hierarchy (MBP + TS) untuk rentang tanggal yang dipilih. */
   class ProductivitySlideDialog extends React.Component {
-    constructor(props) { super(props); this.state = { payload: null, loading: true, error: '' }; }
+    constructor(props) { super(props); this.state = { payload: null, loading: true, error: '', hidden: [] }; }
     async componentDidMount() {
       try {
         const load = async role => { const q = new URLSearchParams({ date_from: this.props.dateFrom || '', date_to: this.props.dateTo || '', ...(role ? { role } : {}) }); const response = await fetch('/api/productivity/hierarchy?' + q, { cache: 'no-store' }), data = await response.json(); if (!response.ok) throw new Error(data.detail || 'Data slide Productivity gagal dimuat.'); return data; };
@@ -297,8 +308,14 @@ ${text(W - 56, H - 26, 'A1 Operations Command Center · ' + today(), { size: 16,
       } catch (e) { this.setState({ error: e.message, loading: false }); }
     }
     render() {
-      const s = this.state, p = this.props;
-      return React.createElement(SlideDialog, { title: 'Image Slide Productivity PIC MBP & TS', loading: s.loading, error: s.error, svg: s.payload ? picChartsSvg(s.payload.all, s.payload.mbp, s.payload.ts) : '', filename: `Productivity-PIC_${p.dateFrom}_${p.dateTo}.png`, onClose: p.onClose });
+      const h = React.createElement, s = this.state, p = this.props;
+      // Regional yang ditampilkan bisa dipilih manual; grafik dan tabel ikut tersaring.
+      const all = s.payload ? s.payload.all.regions.map(r => r.regional) : [], keep = r => !s.hidden.includes(r.regional);
+      const pick = d => d && { ...d, regions: (d.regions || []).filter(keep), nops: (d.nops || []).filter(keep) };
+      const toggle = reg => { const hidden = s.hidden.includes(reg) ? s.hidden.filter(x => x !== reg) : [...s.hidden, reg]; if (hidden.length < all.length) this.setState({ hidden }); };
+      const controls = all.length ? h('label', null, h('span', null, 'Regional'), h('span', { style: { display: 'inline-flex', gap: 10, flexWrap: 'wrap' } }, all.map(reg => h('label', { key: reg, style: { display: 'inline-flex', flexDirection: 'row', alignItems: 'center', gap: 6, fontWeight: 500 } }, h('input', { type: 'checkbox', style: { width: 16, height: 16, minHeight: 0, padding: 0, margin: 0 }, checked: !s.hidden.includes(reg), onChange: () => toggle(reg) }), regionLabel(reg))))) : null;
+      const suffix = s.hidden.length ? '_' + all.filter(r => !s.hidden.includes(r)).map(r => r.split('_')[0]).join('-') : '';
+      return h(SlideDialog, { title: 'Image Slide Productivity PIC MBP & TS', controls, loading: s.loading, error: s.error, svg: s.payload ? picChartsSvg(pick(s.payload.all), pick(s.payload.mbp), pick(s.payload.ts)) : '', filename: `Productivity-PIC_${p.dateFrom}_${p.dateTo}${suffix}.png`, onClose: p.onClose });
     }
   }
 

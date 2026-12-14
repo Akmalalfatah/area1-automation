@@ -103,7 +103,7 @@ async function periodDataset(period,allMeta,initial){
     else if(selected)dataset={...JSON.parse(gunzipSync(await fs.readFile(path.join(dir(),period+'.json.gz')))),source:'upload'}
     else dataset={...initial,rows:initial.rows.filter(r=>[r.take_over_at,r.check_in_at,r.rh_start_at].some(x=>x?.startsWith(period))),dates:initial.dates.filter(x=>x.startsWith(period)),source:'bundled'}
     for(const key of [...cache.keys()])if(key.startsWith(period+'|'))cache.delete(key)
-    if(cache.size>12)cache.delete(cache.keys().next().value)
+    if(cache.size>6)cache.delete(cache.keys().next().value)
     cache.set(token,dataset)
   }
   return dataset

@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "ekpi-local",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": ["/c", "set USE_DATABASE=false&& set PORT=3999&& set HOST=127.0.0.1&& node server.cjs"],
+      "port": 3999
+    }
+  ]
+}
