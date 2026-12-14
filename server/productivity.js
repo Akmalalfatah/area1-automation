@@ -6,6 +6,7 @@ import {Readable} from 'node:stream'
 import ExcelJS from 'exceljs'
 import {DATA_DIR,SERVER_DIR} from './config.js'
 import {databaseEnabled,getPool} from './db.js'
+import {addChartsToXlsx,barChartXml} from './xlsx-charts.js'
 
 export const PRODUCTIVITY_REGIONS=['R01_Sumbagut','R02_Sumbagsel','R10_Sumbagteng']
 const text=v=>String(v??'').trim()
@@ -271,10 +272,12 @@ export async function productivityWorkbook(query={}){
   const metricHeaders=['Total PIC','PIC Beraktivitas','Take Over Ticket','Visit','Backup','Backup %','Running Hours']
   const metricValues=r=>[r.total_pics,r.active_pics,r.take_over,r.check_in,r.backup,pct(r),r.rh]
   const sum=(rows,key)=>rows.reduce((total,r)=>total+(Number(r[key])||0),0)
-  const totals=rows=>{const take=sum(rows,'take_over'),backup=sum(rows,'backup');return{total_pics:sum(rows,'total_pics'),active_pics:sum(rows,'active_pics'),take_over:take,check_in:sum(rows,'check_in'),backup,backup_percent:take?backup/take*100:null,rh:sum(rows,'rh'),anomalies:sum(rows,'anomalies')}}
+  // Backup % = Backup ÷ Visit (check-in), sama dengan baris regional/NOP dan website.
+  const totals=rows=>{const visit=sum(rows,'check_in'),backup=sum(rows,'backup');return{total_pics:sum(rows,'total_pics'),active_pics:sum(rows,'active_pics'),take_over:sum(rows,'take_over'),check_in:visit,backup,backup_percent:visit?backup/visit*100:null,rh:sum(rows,'rh'),anomalies:sum(rows,'anomalies')}}
 
   // Sheet 1 "Ringkasan Regional": dua section, MBP (kiri, biru) dan TS (kanan, oranye) berdampingan.
   //  1) MBP vs TS per regional.  2) MBP vs TS per NOP.
+  const CHART_ROWS=42
   const summary=newSheet('Ringkasan Regional','',[20,20,...Array(14).fill(16)])
   const sideHeaders=['PIC Total','PIC Active','Take Over Ticket','Visit','Backup','Backup %','Running Hours']
   const sideValues=r=>r?[r.total_pics,r.active_pics,r.take_over,r.check_in,r.backup,pct(r),r.rh]:sideHeaders.map(()=>null)
@@ -302,9 +305,38 @@ export async function productivityWorkbook(query={}){
     for(let r=first;r<first+lines.length-1;){let end=r;while(end+1<first+lines.length-1&&summary.getCell(end+1,1).value===summary.getCell(r,1).value)end++;const cell=summary.getCell(r,1);cell.font={bold:true};if(k>1){for(let x=r;x<=end;x++)summary.getCell(x,1).fill={type:'pattern',pattern:'none'};if(end>r)summary.mergeCells(r,1,end,1)}cell.alignment=center;r=end+1}
     const totalRow=first+lines.length-1;if(k>1)summary.mergeCells(totalRow,1,totalRow,k);summary.getCell(totalRow,1).alignment=center
   }
+  // Baris 1–42 dikosongkan untuk 4 infografis (2×2); tabel dimulai sesudahnya.
+  for(let i=0;i<CHART_ROWS;i++)summary.addRow([])
   sideBySide('MBP vs TS PER REGIONAL',['Regional'],r=>[r.regional],set=>set.regions)
   summary.addRow([])
   sideBySide('MBP vs TS PER NOP',['Regional','NOP'],r=>[r.regional,r.nop],set=>set.nops)
+
+  // Sheet "Data Infografis": tabel sumber untuk 4 grafik asli Excel di atas Ringkasan Regional.
+  // Grafik ditambahkan oleh productivityWorkbookBuffer (ExcelJS tidak bisa menulis chart).
+  const INFO='Data Infografis',REGION_COLORS={R01_Sumbagut:'C0392B',R02_Sumbagsel:'1F6FB2',R10_Sumbagteng:'C28A0C'}
+  const info=newSheet(INFO,'',[22,14,14,14]),charts=[],rate=r=>r.total_pics?r.active_pics/r.total_pics:0
+  const infoTable=(heading,label,rows,color)=>{
+    const top=info.rowCount+1,titleRow=info.addRow([heading]);titleRow.getCell(1).font={bold:true}
+    const head=info.addRow([label,'PIC Total','PIC Active','% Active']);for(let col=1;col<=4;col++){paint(head.getCell(col),'FF'+color,'FFFFFFFF');head.getCell(col).alignment={horizontal:'center'}}
+    const first=info.rowCount+1
+    rows.forEach((r,i)=>{const n=first+i,row=info.addRow([r.label,r.total_pics,r.active_pics,{formula:`IFERROR(C${n}/B${n},0)`,result:rate(r)}]);row.getCell(4).numFmt='0.0%';for(let col=2;col<=4;col++)row.getCell(col).alignment={horizontal:'center'}})
+    return {top,head:head.number,first,last:first+rows.length-1}
+  }
+  const regionRows=data.regions.map(r=>({...r,label:r.regional}))
+  if(regionRows.length){
+    const t=infoTable('PIC TOTAL vs PIC ACTIVE PER REGIONAL','Regional',regionRows,'17365D'),values=k=>regionRows.map(r=>r[k])
+    charts.push({spec:{title:'PIC Total vs PIC Active per Regional',sheet:INFO,direction:'col',legend:true,categories:{col:'A',from:t.first,to:t.last,values:values('regional')},series:[
+      {name:'PIC Total',nameCell:{col:'B',row:t.head},col:'B',values:values('total_pics'),color:'8A9BB0',alpha:0.35,points:regionRows.map(r=>({color:REGION_COLORS[r.regional]||'29496C',alpha:0.3}))},
+      {name:'PIC Active',nameCell:{col:'C',row:t.head},col:'C',values:values('active_pics'),color:'17365D',points:regionRows.map(r=>({color:REGION_COLORS[r.regional]||'29496C'}))}]}})
+  }
+  for(const regional of data.regions.map(r=>r.regional)){
+    const color=REGION_COLORS[regional]||'29496C',rows=data.nops.filter(r=>r.regional===regional).map(r=>({...r,label:r.nop})).sort((a,b)=>rate(a)-rate(b)||a.nop.localeCompare(b.nop))
+    if(!rows.length)continue
+    const t=infoTable(`% PIC ACTIVE PER NOP · ${regional.replace('_',' ').toUpperCase()}`,'NOP',rows,color)
+    // Opacity mengikuti urutan: NOP dengan persentase terendah paling pekat.
+    const points=rows.map((_,i)=>({color,alpha:rows.length>1?1-0.6*i/(rows.length-1):1}))
+    charts.push({spec:{title:`% PIC Active per NOP · ${regional.replace('_',' ')} (terendah di atas)`,sheet:INFO,direction:'bar',reverse:true,format:'0.0%',max:1,categories:{col:'A',from:t.first,to:t.last,values:rows.map(r=>r.nop)},series:[{name:'% Active',nameCell:{col:'D',row:t.head},col:'D',values:rows.map(rate),color,points}]}})
+  }
 
   // Sheet berikutnya: satu sheet per NOP, PIC MBP di atas dan PIC TS langsung di bawah.
   const picHeaders=['PIC','Take Over Ticket','Visit','Backup','Backup %','Running Hours']
@@ -322,5 +354,13 @@ export async function productivityWorkbook(query={}){
       table(sheet,picHeaders,rows.map(picValues),2,{palette:PALETTE[label],total:rows.length?['TOTAL',...picValues({...totals(rows)}).slice(1)]:null})
     }
   }
-  return{book,filename:`Productivity-PIC_${data.date_from}_${data.date_to}.xlsx`}
+  // Posisi grafik di Ringkasan Regional: grid 2×2 di atas tabel.
+  charts.forEach((chart,i)=>{const col=i%2?8:0,row=Math.floor(i/2)*21;chart.from={col,row};chart.to={col:i%2?16:8,row:row+20}})
+  return{book,charts,filename:`Productivity-PIC_${data.date_from}_${data.date_to}.xlsx`}
+}
+
+// File xlsx final: workbook ExcelJS + grafik asli Excel di atas sheet Ringkasan Regional.
+export async function productivityWorkbookBuffer(query={}){
+  const {book,charts,filename}=await productivityWorkbook(query),buffer=await book.xlsx.writeBuffer()
+  return{filename,buffer:addChartsToXlsx(buffer,'Ringkasan Regional',charts.map(c=>({from:c.from,to:c.to,xml:barChartXml(c.spec)})))}
 }

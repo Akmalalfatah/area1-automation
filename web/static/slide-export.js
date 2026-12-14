@@ -83,6 +83,76 @@ ${text(W - 56, H - 26, 'A1 Operations Command Center · ' + today(), { size: 16,
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${body}</svg>`;
   }
 
+  /* ---------- Productivity PIC: 4 grafik (sama dengan slide "Productivity PIC MBS & TS") ---------- */
+  // Ukuran mengikuti area gambar di slide (944,2 × 455 pt) sehingga tidak perlu
+  // di-stretch di PowerPoint: 1920 × 925 px (PNG 3840 × 1850).
+  const PW = 1920, PH = 925, REGION_COLOR = { R01_Sumbagut: '#C0392B', R02_Sumbagsel: '#1F6FB2', R10_Sumbagteng: '#C28A0C' };
+  const pctLabel = v => (v * 100).toFixed(1).replace('.', ',') + '%';
+  const rateOf = r => r.total_pics ? r.active_pics / r.total_pics : 0;
+  // Atas: 2 grafik (PIC Total vs Active per regional, % PIC Active semua NOP).
+  // Bawah: tabel MBP vs TS per NOP. Ukuran pas area gambar di slide.
+  function picChartsSvg(data, mbp, ts) {
+    const regions = data.regions || [], nops = data.nops || [], cardH = 330;
+    let body = '';
+    const card = (x, y, w, hgt, title) => { body += `<rect x="${x + 1}" y="${y + 1}" width="${w - 2}" height="${hgt - 2}" fill="#FFFFFF" stroke="${SITE.border}" stroke-width="2"/>`; body += text(x + w / 2, y + 32, title, { size: 19, weight: 600, fill: SITE.navy, anchor: 'middle' }); };
+    // 1. PIC Total vs PIC Active per regional
+    { const x = 0, y = 0, w = 760, hgt = cardH; card(x, y, w, hgt, 'PIC Total vs PIC Active per Regional');
+      const left = x + 66, right = x + w - 20, top = y + 72, base = y + hgt - 66, max = Math.max(50, Math.ceil(Math.max(1, ...regions.map(r => r.total_pics)) / 50) * 50);
+      for (let i = 0; i <= 5; i++) { const gy = base - (base - top) * i / 5; body += `<line x1="${left}" x2="${right}" y1="${gy}" y2="${gy}" stroke="${SITE.grid}" stroke-width="1.5"/>`; body += text(left - 12, gy + 5, num(max * i / 5), { size: 14, fill: SITE.muted, anchor: 'end' }); }
+      const gw = (right - left) / Math.max(1, regions.length), bw = gw * 0.34;
+      regions.forEach((r, i) => { const c = REGION_COLOR[r.regional] || SITE.navy, gx = left + i * gw + gw / 2;
+        [[r.total_pics, tint(c, 0.7), gx - bw - 5], [r.active_pics, c, gx + 5]].forEach(([v, color, bx]) => { const bh = (base - top) * v / max; body += `<rect x="${bx}" y="${base - bh}" width="${bw}" height="${bh}" fill="${color}"/>`; body += text(bx + bw / 2, base - bh - 10, num(v), { size: 16, weight: 700, anchor: 'middle' }); });
+        body += text(gx, base + 26, r.regional, { size: 16, weight: 600, fill: SITE.navy, anchor: 'middle' }); });
+      body += `<line x1="${left}" x2="${right}" y1="${base}" y2="${base}" stroke="#C9D3DF" stroke-width="2"/>`;
+      const ly = y + hgt - 14, lx = x + w / 2; body += `<rect x="${lx - 115}" y="${ly - 12}" width="13" height="13" fill="#D5DCE6"/>` + text(lx - 96, ly, 'PIC Total', { size: 15 }) + `<rect x="${lx + 10}" y="${ly - 12}" width="13" height="13" fill="${SITE.navy}"/>` + text(lx + 29, ly, 'PIC Active', { size: 15 }); }
+    // 2. % PIC Active semua NOP, dikelompokkan per regional (terendah di kiri tiap regional).
+    // Ruang kiri dan bawah cukup lebar agar label NOP yang miring tidak keluar dari kotak.
+    { const x = 776, y = 0, w = PW - 776, hgt = cardH; card(x, y, w, hgt, '% PIC Active per NOP · semua regional (terendah di kiri tiap regional)');
+      const left = x + 128, right = x + w - 16, top = y + 66, base = y + hgt - 108;
+      const groups = regions.map(r => ({ r, rows: nops.filter(n => n.regional === r.regional).sort((a, b) => rateOf(a) - rateOf(b) || a.nop.localeCompare(b.nop)) })).filter(g => g.rows.length);
+      const count = groups.reduce((a, g) => a + g.rows.length, 0), gap = 26, slot = (right - left - gap * (groups.length - 1)) / Math.max(1, count), bw = slot * 0.62;
+      for (let i = 0; i <= 5; i++) { const gy = base - (base - top) * i / 5; body += `<line x1="${left}" x2="${right}" y1="${gy}" y2="${gy}" stroke="${SITE.grid}" stroke-width="1.5"/>`; body += text(left - 10, gy + 5, (i * 20) + '%', { size: 14, fill: SITE.muted, anchor: 'end' }); }
+      let cx = left;
+      groups.forEach(({ r, rows }) => { const c = REGION_COLOR[r.regional] || SITE.navy, start = cx;
+        rows.forEach((n, i) => { const v = rateOf(n), bh = (base - top) * v, bx = cx + (slot - bw) / 2, op = rows.length > 1 ? 1 - 0.6 * i / (rows.length - 1) : 1;
+          body += `<rect x="${bx}" y="${base - bh}" width="${bw}" height="${bh}" fill="${c}" fill-opacity="${op.toFixed(2)}"/>`;
+          body += text(bx + bw / 2, base - bh - 8, pctLabel(v), { size: 12, weight: 700, anchor: 'middle' });
+          const lx = bx + bw / 2, ly = base + 12; body += `<text x="${lx}" y="${ly}" font-family="${FONT}" font-size="11.5" font-weight="600" fill="${SITE.navy}" text-anchor="end" transform="rotate(-30 ${lx} ${ly})">${esc(n.nop)}</text>`;
+          cx += slot; });
+        body += `<rect x="${start}" y="${y + hgt - 22}" width="${cx - start}" height="4" fill="${c}"/>` + text((start + cx) / 2, y + hgt - 4, regionLabel(r.regional), { size: 13, weight: 700, fill: c, anchor: 'middle' });
+        cx += gap; });
+      body += `<line x1="${left}" x2="${right}" y1="${base}" y2="${base}" stroke="#C9D3DF" stroke-width="2"/>`; }
+    if (mbp && ts) body += mbpTsNopTable(data, mbp, ts, cardH + 14);
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${PW}" height="${PH}" viewBox="0 0 ${PW} ${PH}">${body}</svg>`;
+  }
+  // Tabel MBP | TS per NOP, sama seperti tabel "MBP vs TS PER NOP" di Excel.
+  function mbpTsNopTable(data, mbp, ts, y0) {
+    const heads = ['PIC Total', 'PIC Active', 'Take Over Ticket', 'Visit', 'Backup', 'Backup %', 'Running Hours'];
+    const PAL = { MBP: ['#1F5FA8', '#2F7BD0', '#E3EFFC', '#C4DCF5'], TS: ['#C2410C', '#E8743B', '#FDEBDD', '#F9CFAF'] };
+    const sum = rows => { const t = { total_pics: 0, active_pics: 0, take_over: 0, check_in: 0, backup: 0, rh: 0 }; rows.forEach(r => Object.keys(t).forEach(k => { t[k] += Number(r[k]) || 0; })); t.backup_percent = t.check_in ? t.backup / t.check_in * 100 : null; return t; };
+    const cells = r => r ? [num(r.total_pics), num(r.active_pics), num(r.take_over), num(r.check_in), num(r.backup), r.backup_percent == null ? '—' : num(r.backup_percent, 1) + '%', num(r.rh, 2)] : heads.map(() => '—');
+    const key = r => r.regional + '|' + r.nop, find = (set, r) => set.nops.find(x => key(x) === key(r));
+    const list = data.nops || [], regW = 150, nopW = 170, x0 = 1, colW = (PW - 2 - regW - nopW) / 14, bandH = 28, headH = 30;
+    const rowH = (PH - 1 - y0 - bandH - headH) / (list.length + 1), fs = rowH >= 30 ? 15 : 14, xs = i => x0 + regW + nopW + colW * i, mid = ry => ry + rowH / 2 + fs * 0.36;
+    let b = `<rect x="${x0}" y="${y0}" width="${regW}" height="${bandH + headH}" fill="#17365D"/><rect x="${x0 + regW}" y="${y0}" width="${nopW}" height="${bandH + headH}" fill="#29496C"/>`;
+    b += text(x0 + regW / 2, y0 + (bandH + headH) / 2 + 6, 'Regional', { size: 16, weight: 600, fill: '#FFFFFF', anchor: 'middle' }) + text(x0 + regW + nopW / 2, y0 + (bandH + headH) / 2 + 6, 'NOP', { size: 16, weight: 600, fill: '#FFFFFF', anchor: 'middle' });
+    ['MBP', 'TS'].forEach((k, s) => { const sx = xs(s * 7); b += `<rect x="${sx}" y="${y0}" width="${colW * 7}" height="${bandH}" fill="${PAL[k][0]}"/>` + text(sx + colW * 3.5, y0 + 20, k, { size: 17, weight: 700, fill: '#FFFFFF', anchor: 'middle' });
+      b += `<rect x="${sx}" y="${y0 + bandH}" width="${colW * 7}" height="${headH}" fill="${PAL[k][1]}"/>`;
+      heads.forEach((hd, i) => { b += text(sx + colW * i + colW / 2, y0 + bandH + 20, hd, { size: 13, weight: 600, fill: '#FFFFFF', anchor: 'middle' }); }); });
+    const top = y0 + bandH + headH;
+    list.forEach((r, i) => { const ry = top + i * rowH;
+      b += `<rect x="${x0 + regW}" y="${ry}" width="${nopW}" height="${rowH}" fill="${i % 2 ? '#E8EEF6' : '#FFFFFF'}"/>` + text(x0 + regW + nopW / 2, mid(ry), r.nop, { size: fs, anchor: 'middle' });
+      [['MBP', find(mbp, r)], ['TS', find(ts, r)]].forEach(([k, m], s) => { b += `<rect x="${xs(s * 7)}" y="${ry}" width="${colW * 7}" height="${rowH}" fill="${i % 2 ? PAL[k][2] : '#FFFFFF'}"/>`; cells(m).forEach((v, c) => { b += text(xs(s * 7 + c) + colW / 2, mid(ry), v, { size: fs, anchor: 'middle' }); }); }); });
+    // Regional ditulis sekali per kelompok NOP (seperti merge di Excel).
+    let start = 0; list.forEach((r, i) => { const next = list[i + 1]; if (next && next.regional === r.regional) return; const ry = top + start * rowH, gh = (i - start + 1) * rowH;
+      b += `<rect x="${x0}" y="${ry}" width="${regW}" height="${gh}" fill="#FFFFFF"/>` + text(x0 + regW / 2, ry + gh / 2 + 6, r.regional, { size: 15, weight: 700, fill: SITE.navy, anchor: 'middle' });
+      b += `<line x1="${x0}" x2="${PW - 1}" y1="${ry + gh}" y2="${ry + gh}" stroke="#C9D3DF" stroke-width="1.5"/>`; start = i + 1; });
+    const ty = top + list.length * rowH;
+    b += `<rect x="${x0}" y="${ty}" width="${regW + nopW}" height="${rowH}" fill="#D9E2EE"/>` + text(x0 + (regW + nopW) / 2, mid(ty), 'TOTAL', { size: fs, weight: 700, fill: SITE.navy, anchor: 'middle' });
+    [['MBP', sum(mbp.nops)], ['TS', sum(ts.nops)]].forEach(([k, m], s) => { b += `<rect x="${xs(s * 7)}" y="${ty}" width="${colW * 7}" height="${rowH}" fill="${PAL[k][3]}"/>`; cells(m).forEach((v, c) => { b += text(xs(s * 7 + c) + colW / 2, mid(ty), v, { size: fs, weight: 700, anchor: 'middle' }); }); });
+    return b;
+  }
+
   /* ---------- Tabel + KPI tile (Productivity PIC) ---------- */
   function tableSvg({ title, subtitle, tiles = [], columns = [], rows = [], total = null, footer = '', note = '' }) {
     let body = '', y = 170;
@@ -138,14 +208,15 @@ ${text(W - 56, H - 26, 'A1 Operations Command Center · ' + today(), { size: 16,
     })().catch(() => '');
     return fontCssPromise;
   }
+  const svgSize = svg => { const m = /<svg[^>]*\bwidth="(\d+)"[^>]*\bheight="(\d+)"/.exec(svg); return m ? [Number(m[1]), Number(m[2])] : [W, H]; };
   async function toPng(svg, scale = 2) {
     const fontCss = await embeddedFontCss();
     if (fontCss) svg = svg.replace(/^(<svg[^>]*>)/, `$1<defs><style>${fontCss}</style></defs>`);
     return new Promise((resolve, reject) => {
       const image = new Image();
       image.onload = () => {
-        const canvas = document.createElement('canvas'); canvas.width = W * scale; canvas.height = H * scale;
-        const ctx = canvas.getContext('2d'); ctx.scale(scale, scale); ctx.drawImage(image, 0, 0, W, H);
+        const canvas = document.createElement('canvas'); const [w, h] = svgSize(svg); canvas.width = w * scale; canvas.height = h * scale;
+        const ctx = canvas.getContext('2d'); ctx.scale(scale, scale); ctx.drawImage(image, 0, 0, w, h);
         canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('Gambar gagal dibuat.')), 'image/png');
       };
       image.onerror = () => reject(new Error('Gambar gagal dibuat.'));
@@ -173,14 +244,14 @@ ${text(W - 56, H - 26, 'A1 Operations Command Center · ' + today(), { size: 16,
       this.setState({ busy: kind, message: '', error: '' });
       try {
         if (kind === 'copy') { await copyPng(svg); this.setState({ message: 'Gambar tersalin. Tempel (Ctrl+V) langsung di slide PowerPoint.' }); }
-        else { await downloadPng(svg, this.props.filename || 'slide.png'); this.setState({ message: 'PNG 3840×1860 diunduh.' }); }
+        else { await downloadPng(svg, this.props.filename || 'slide.png'); const [w, hh] = svgSize(svg); this.setState({ message: `PNG ${w * 2}×${hh * 2} diunduh.` }); }
       } catch (e) { this.setState({ error: e.message }); } finally { this.setState({ busy: '' }); }
     }
     render() {
       const h = React.createElement, p = this.props, s = this.state;
       return h('div', { className: 'a1-slide-backdrop', onClick: e => { if (e.target === e.currentTarget) p.onClose(); } },
         h('section', { className: 'a1-slide-dialog', role: 'dialog', 'aria-modal': true, 'aria-label': p.title, tabIndex: -1, ref: el => { this.root = el; } },
-          h('header', { className: 'a1-slide-head' }, h('div', null, h('h2', null, p.title), h('p', null, 'Resolusi 3840×1860 (pas area konten slide). Copy lalu paste ke PowerPoint, atau unduh sebagai PNG.')),
+          h('header', { className: 'a1-slide-head' }, h('div', null, h('h2', null, p.title), h('p', null, `Resolusi ${p.svg ? svgSize(p.svg).map(v => v * 2).join('×') : ''} (pas area konten slide). Klik Image Slide lalu paste ke PowerPoint, atau unduh sebagai PNG.`)),
             h('button', { type: 'button', className: 'a1-slide-close', onClick: p.onClose, 'aria-label': 'Tutup' }, '×')),
           p.controls ? h('div', { className: 'a1-slide-controls' }, p.controls) : null,
           h('div', { className: 'a1-slide-preview', 'aria-busy': !!p.loading },
@@ -190,7 +261,7 @@ ${text(W - 56, H - 26, 'A1 Operations Command Center · ' + today(), { size: 16,
           h('footer', { className: 'a1-slide-actions' },
             s.message ? h('span', { className: 'a1-slide-ok', role: 'status' }, s.message) : s.error ? h('span', { className: 'a1-slide-error', role: 'alert' }, s.error) : h('span', null),
             h('button', { type: 'button', className: 'a1-slide-secondary', disabled: !p.svg || !!s.busy, onClick: () => this.run('download') }, s.busy === 'download' ? 'Menyiapkan…' : 'Download PNG'),
-            h('button', { type: 'button', className: 'a1-slide-primary', disabled: !p.svg || !!s.busy, onClick: () => this.run('copy') }, s.busy === 'copy' ? 'Menyalin…' : 'Copy Gambar'))));
+            h('button', { type: 'button', className: 'a1-slide-primary', disabled: !p.svg || !!s.busy, onClick: () => this.run('copy') }, s.busy === 'copy' ? 'Menyalin…' : 'Image Slide'))));
     }
   }
 
@@ -215,6 +286,23 @@ ${text(W - 56, H - 26, 'A1 Operations Command Center · ' + today(), { size: 16,
     }
   }
 
-  window.A1Slide = { mttrSvg, tableSvg, toPng, copyPng, downloadPng, monthLabel, SlideDialog, num };
+  /* Productivity: memuat hierarchy (MBP + TS) untuk rentang tanggal yang dipilih. */
+  class ProductivitySlideDialog extends React.Component {
+    constructor(props) { super(props); this.state = { payload: null, loading: true, error: '' }; }
+    async componentDidMount() {
+      try {
+        const load = async role => { const q = new URLSearchParams({ date_from: this.props.dateFrom || '', date_to: this.props.dateTo || '', ...(role ? { role } : {}) }); const response = await fetch('/api/productivity/hierarchy?' + q, { cache: 'no-store' }), data = await response.json(); if (!response.ok) throw new Error(data.detail || 'Data slide Productivity gagal dimuat.'); return data; };
+        const [all, mbp, ts] = await Promise.all([load(''), load('MBP'), load('TS')]);
+        this.setState({ payload: { all, mbp, ts }, loading: false });
+      } catch (e) { this.setState({ error: e.message, loading: false }); }
+    }
+    render() {
+      const s = this.state, p = this.props;
+      return React.createElement(SlideDialog, { title: 'Image Slide Productivity PIC MBP & TS', loading: s.loading, error: s.error, svg: s.payload ? picChartsSvg(s.payload.all, s.payload.mbp, s.payload.ts) : '', filename: `Productivity-PIC_${p.dateFrom}_${p.dateTo}.png`, onClose: p.onClose });
+    }
+  }
+
+  window.ProductivitySlideDialog = ProductivitySlideDialog;
+  window.A1Slide = { mttrSvg, picChartsSvg, tableSvg, toPng, copyPng, downloadPng, monthLabel, SlideDialog, num };
   window.MttrSlideDialog = MttrSlideDialog;
 })();

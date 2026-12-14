@@ -1,5 +1,5 @@
 import {enrichDashboardReview} from './dashboard-review.js'
-import {productivitySummary,productivityRegion,productivityTickets,productivityRoster,saveProductivityPics,productivityHierarchy,productivityWorkbook} from './productivity.js'
+import {productivitySummary,productivityRegion,productivityTickets,productivityRoster,saveProductivityPics,productivityHierarchy,productivityWorkbookBuffer} from './productivity.js'
 import {enrichWorkConditions} from './work-condition.js'
 import {freshnessTypes,buildFreshness} from './data-freshness.js'
 import express from 'express'
@@ -74,7 +74,7 @@ app.get('/api/productivity/summary',asyncHandler(async(req,res)=>{res.setHeader(
 app.get('/api/productivity/regions/:regional',asyncHandler(async(req,res)=>{res.setHeader('Cache-Control','no-store');res.json(await productivityRegion(req.params.regional,req.query))}))
 app.get('/api/productivity/tickets',asyncHandler(async(req,res)=>{res.setHeader('Cache-Control','no-store');res.json(await productivityTickets(req.query))}))
 app.get('/api/productivity/hierarchy',asyncHandler(async(req,res)=>{res.setHeader('Cache-Control','no-store');res.json(await productivityHierarchy(req.query))}))
-app.get('/api/productivity/export.xlsx',asyncHandler(async(req,res)=>{const {book,filename}=await productivityWorkbook(req.query),buffer=await book.xlsx.writeBuffer();res.set({'content-type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','content-disposition':`attachment; filename="${filename}"`,'cache-control':'no-store'});res.send(Buffer.from(buffer))}))
+app.get('/api/productivity/export.xlsx',asyncHandler(async(req,res)=>{const {buffer,filename}=await productivityWorkbookBuffer(req.query);res.set({'content-type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','content-disposition':`attachment; filename="${filename}"`,'cache-control':'no-store'});res.send(Buffer.from(buffer))}))
 app.get('/api/productivity/pics',asyncHandler(async(req,res)=>{res.setHeader('Cache-Control','no-store');res.json(await productivityRoster(req.query))}))
 app.post('/api/productivity/pics',asyncHandler(async(req,res)=>res.json(await saveProductivityPics(req.body))))
 app.get('/api/config',(_req,res)=>res.json({regions:REGION_NOPS,default_prompt:DEFAULT_REPORT_PROMPT,database_enabled:databaseEnabled}))

@@ -58,7 +58,7 @@
       if(level==='nop'){const limit=14,pics=d.pics.slice(0,limit),nopRow=(d.nop_summary||[]).find(r=>r.nop===d.nop)||d.summary;return{title:`Productivity PIC · NOP ${d.nop}`,subtitle:`${regionLabel(d.regional)} · ${period} · ${role}`,tiles:tiles(nopRow),columns:[{label:'PIC',width:2.6},{label:'Jenis',width:.9},...metricCols],rows:pics.map(p=>row(p.pic,[roleLabel(p.role)],p)),total:row('TOTAL NOP',[''],nopRow),note:d.pagination.total>limit?`Menampilkan ${limit} PIC teratas dari ${n(d.pagination.total)} PIC (urut aktivitas). Daftar lengkap ada di export Excel.`:'',footer,filename:`Productivity-${d.nop}_${d.date_from}_${d.date_to}.png`};}
       const limit=14,tickets=d.tickets.slice(0,limit);return{title:`Aktivitas PIC · ${d.pic.pic}`,subtitle:`${regionLabel(d.pic.regional)} · ${d.pic.nops.join(', ')} · ${period}`,columns:[{label:'Ticket SWFM',width:1.6},{label:'Site',width:1.6},{label:'Take Over',width:1.2},{label:'Check-in',width:1.2},{label:'RH Start Time',width:1.2},{label:'RH',align:'right',width:.7}],rows:tickets.map(r=>({cells:[r.ticket_no,`${r.site_id} ${r.site_name||''}`.trim(),dateText(r.take_over_at).slice(0,16),dateText(r.check_in_at).slice(0,16),dateText(r.rh_start_at).slice(0,16),r.rh===null?'—':n(r.rh,2)],colors:{5:r.anomaly?'#C62828':undefined}})),note:d.pagination.total>limit?`Menampilkan ${limit} dari ${n(d.pagination.total)} ticket.`:'',footer:'Sumber: Ticket SWFM · Ticket dengan aktivitas take over, check-in, atau backup pada rentang terpilih',filename:`Productivity-PIC_${d.date_from}_${d.date_to}.png`};
     }
-    renderSlide(){if(!this.state.slide||!window.A1Slide)return null;const spec=this.slideSpec();return h(window.A1Slide.SlideDialog,{title:'Image Slide Productivity PIC',svg:spec?window.A1Slide.tableSvg(spec):'',filename:spec?.filename,onClose:()=>this.setState({slide:false})});}
+    renderSlide(){if(!this.state.slide||!window.ProductivitySlideDialog)return null;const d=this.state.data;return h(window.ProductivitySlideDialog,{dateFrom:d?.date_from||this.state.dateFrom,dateTo:d?.date_to||this.state.dateTo,onClose:()=>this.setState({slide:false})});}
     renderMapping(){
       const s=this.state;if(!s.mapping)return null;
       const list=s.roster?.pics||[];
@@ -107,8 +107,8 @@
     render(){const s=this.state,m=s.meta,d=s.data,level=this.level();return h('div',{className:'productivity-workspace'},this.renderBreadcrumb(),
       h('section',{className:'prod-panel prod-hero'},h('div',null,h('p',{className:'prod-eyebrow'},'PROGRESS PEKERJAAN PIC'+(m?.date_from?' · '+rangeText(m.date_from,m.date_to).toUpperCase():'')),h('h2',null,this.heroTitle()),h('p',null,'Ringkasan take over, kunjungan, backup, dan running hours dari Ticket SWFM. Alur: Regional › NOP › PIC › Detail PIC.')),
         h('div',{className:'prod-actions'},
-          h('a',{className:'prod-export prod-export-excel',href:this.exportUrl(),download:true,title:'Excel: Ringkasan Regional, MBP vs TS, Per NOP, Detail PIC'},icon('excel'),'Download Excel'),
-          btn(h(Fragment,null,icon('image'),'Image Slide'),()=>this.setState({slide:true}),{className:'prod-export prod-export-image',disabled:!d||s.loading,title:'Gambar 16:9 resolusi tinggi untuk PowerPoint'}),
+          h('a',{className:'prod-export prod-export-excel',href:this.exportUrl(),download:true,title:'Excel: infografis, MBP vs TS per regional dan NOP, sheet per NOP'},icon('excel'),'Download Excel'),
+          btn(h(Fragment,null,icon('image'),'Image Slide'),()=>this.setState({slide:true}),{className:'prod-export prod-export-image',disabled:!d||s.loading,title:'4 grafik PIC Total vs PIC Active untuk slide PowerPoint (ukuran pas area slide)'}),
           btn(h(Fragment,null,icon('settings'),'Kelola PIC'),()=>this.openMapping()),
           btn(icon('refresh'),()=>this.load(),{'aria-label':'Muat ulang Productivity',title:'Muat ulang',disabled:s.loading}))),
       this.renderFilters(),

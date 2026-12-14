@@ -112,17 +112,27 @@ test('date range sums activity across days and drill-down exposes NOP and PIC le
 test('Excel export: Ringkasan Regional berisi 2 section MBP|TS berdampingan, lalu satu sheet per NOP dengan MBP vs TS',async()=>{
   const {book,filename}=await p.productivityWorkbook({date_from:'2026-09-01',date_to:'2026-09-14'});
   const hier=await p.productivityHierarchy({date_from:'2026-09-01',date_to:'2026-09-14'});
-  assert.deepEqual(book.worksheets.map(s=>s.name),['Ringkasan Regional',...hier.nops.map(r=>r.nop)]);
+  assert.deepEqual(book.worksheets.map(s=>s.name),['Ringkasan Regional','Data Infografis',...hier.nops.map(r=>r.nop)]);
   const summary=book.getWorksheet('Ringkasan Regional'),cells=[];summary.eachRow({includeEmpty:true},row=>cells.push([row.number,row.getCell(1).value]));
   const [sec1]=cells.filter(([,x])=>x==='MBP vs TS PER REGIONAL').map(([n])=>n),[sec2]=cells.filter(([,x])=>x==='MBP vs TS PER NOP').map(([n])=>n);
   assert.ok(sec1<sec2);
   assert.equal(summary.getRow(sec1+1).getCell(2).value,'MBP');assert.equal(summary.getRow(sec1+1).getCell(9).value,'TS');
   assert.deepEqual(summary.getRow(sec2+2).values.slice(1,10),['Regional','NOP','PIC Total','PIC Active','Take Over Ticket','Visit','Backup','Backup %','Running Hours']);
   assert.equal(summary.getRow(sec2+1).getCell(3).value,'MBP');assert.equal(summary.getRow(sec2+1).getCell(10).value,'TS');
-  const nopSheet=book.worksheets[1],labels=[];nopSheet.eachRow({includeEmpty:true},row=>labels.push(row.getCell(1).value));
+  const nopSheet=book.worksheets[2],labels=[];nopSheet.eachRow({includeEmpty:true},row=>labels.push(row.getCell(1).value));
   assert.ok(String(labels[0]).startsWith('MBP · '));const tsAt=labels.findIndex(v=>String(v).startsWith('TS · '));assert.equal(labels[tsAt-1]??null,null);
   assert.deepEqual(nopSheet.getRow(2).values.slice(1),['PIC','Take Over Ticket','Visit','Backup','Backup %','Running Hours']);
   assert.equal(filename,'Productivity-PIC_2026-09-01_2026-09-14.xlsx');
   const scoped=await p.productivityHierarchy({date_from:'2026-09-01',date_to:'2026-09-14',regional:'R02_Sumbagsel',nop:'JAMBI'});
   assert.deepEqual(scoped.regions.map(r=>r.regional),['R02_Sumbagsel']);assert.ok(scoped.nops.every(r=>r.nop==='JAMBI'));assert.ok(scoped.pics.every(r=>r.nop==='JAMBI'));
+});
+
+test('Excel export: 4 grafik di atas Ringkasan Regional asli Excel yang membaca tabelnya',async()=>{
+  const {unzipSync,strFromU8}=await import('fflate');
+  const {buffer}=await p.productivityWorkbookBuffer({date_from:'2026-09-01',date_to:'2026-09-14'});
+  const files=unzipSync(new Uint8Array(buffer)),charts=Object.keys(files).filter(f=>/^xl\/charts\/chart\d+\.xml$/.test(f));
+  assert.equal(charts.length,4);
+  assert.match(strFromU8(files[charts[0]]),/'Data Infografis'!\$C\$3:\$C\$5/);
+  assert.match(strFromU8(files['[Content_Types].xml']),/drawingml\.chart\+xml/);
+  assert.match(strFromU8(files['xl/worksheets/sheet1.xml']),/<drawing r:id=/);
 });
