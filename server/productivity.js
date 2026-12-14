@@ -170,6 +170,10 @@ function totalPics(c,regional){
   }).length
 }
 const filterPics=(c,region)=>c.pics.filter(p=>p.active&&(!region||p.regional===region)&&(c.role==='all'||p.roles.includes(c.role))&&(!c.nop||p.nops.includes(c.nop))&&(!c.search||[p.pic,p.regional,...p.nops].join(' ').toLowerCase().includes(c.search)))
+// PIC yang mengerjakan ticket MBP dan TS sekaligus (role otomatis tertebak dari nomor
+// ticket, bukan dari nama). Mereka ikut dihitung di breakdown MBP maupun TS, sehingga
+// jumlah tabel MBP+TS bisa lebih besar dari angka gabungan (All) yang menghitung orang unik.
+const dualRolePics=(c,region)=>c.pics.filter(p=>p.active&&(!region||p.regional===region)&&p.roles.includes('MBP')&&p.roles.includes('TS')&&(!c.nop||p.nops.includes(c.nop))&&(!c.search||[p.pic,p.regional,...p.nops].join(' ').toLowerCase().includes(c.search))).length
 const matchingRow=(c,p,r)=>(!c.nop||r.nop===c.nop)&&(c.role==='all'||(p.role_source==='manual'?p.roles.includes(c.role):automaticRowRole(r)===c.role))
 function metricsFor(c,p,nop=null){return measureProductivity((c.rowsByPic.get(p.id)||[]).filter(r=>matchingRow(c,p,r)&&(!nop||r.nop===nop)),c.date_from,c.date_to)}
 function responseMeta(c){const d=c.dataset;return{date:c.date,date_from:c.date_from,date_to:c.date_to,data_available:(d.dates||[]).some(x=>x>=c.date_from&&x<=c.date_to),period:c.period,periods:c.periods,source:{filename:d.filename||null,upload_date:d.upload_date||null,date_start:d.date_start,date_end:d.date_end,kind:d.source},nops:[...new Set(c.pics.flatMap(p=>p.nops))].filter(Boolean).sort(),unmapped_pics:c.pics.filter(p=>p.active&&p.roles.includes('unmapped')).length,method:{daily:'Tanggal masing-masing aktivitas dalam rentang Date From - Date To',backup_percent:'Backup / Check-in × 100%',rh:'Nilai RH Excel pada tanggal RH Start Time'},role:c.role}}
@@ -177,10 +181,10 @@ export async function productivitySummary(query={}){
   const c=await context(query),regions=PRODUCTIVITY_REGIONS.map(regional=>{
     const pics=filterPics(c,regional),byId=new Map(pics.map(p=>[p.id,p])),rows=c.dataset.rows.filter(r=>byId.has(r.pic_id)&&matchingRow(c,byId.get(r.pic_id),r)),m=measureProductivity(rows,c.date_from,c.date_to)
     const active_pics=pics.filter(p=>{const x=metricsFor(c,p);return x.take_over||x.check_in||x.backup}).length
-    return{regional,total_pics:Math.max(totalPics(c,regional),active_pics),active_pics,...m}
+    return{regional,total_pics:Math.max(totalPics(c,regional),active_pics),active_pics,dual_role_pics:dualRolePics(c,regional),...m}
   })
   // Ratio of summed numerators/denominators; never average regional percentages.
-  const total=regions.reduce((a,r)=>{for(const k of ['total_pics','active_pics','take_over','check_in','backup','rh','anomalies'])a[k]=(a[k]||0)+r[k];return a},{})
+  const total=regions.reduce((a,r)=>{for(const k of ['total_pics','active_pics','dual_role_pics','take_over','check_in','backup','rh','anomalies'])a[k]=(a[k]||0)+r[k];return a},{})
   total.rh=Math.round(total.rh*100)/100;total.backup_percent=total.check_in?Math.round(total.backup/total.check_in*10000)/100:null
   return{...responseMeta(c),regions,total}
 }
@@ -193,7 +197,7 @@ function nopSummary(c,regional,nops){
       c.nop=nop
       const pics=filterPics(c,regional),byId=new Map(pics.map(p=>[p.id,p])),rows=c.dataset.rows.filter(r=>byId.has(r.pic_id)&&matchingRow(c,byId.get(r.pic_id),r)),m=measureProductivity(rows,c.date_from,c.date_to)
       const active_pics=pics.filter(p=>{const x=metricsFor(c,p);return x.take_over||x.check_in||x.backup}).length
-      return{regional,nop,total_pics:Math.max(totalPics(c,regional),active_pics),active_pics,...m}
+      return{regional,nop,total_pics:Math.max(totalPics(c,regional),active_pics),active_pics,dual_role_pics:dualRolePics(c,regional),...m}
     })
   }finally{c.nop=saved}
 }
@@ -310,6 +314,11 @@ export async function productivityWorkbook(query={}){
   sideBySide('MBP vs TS PER REGIONAL',['Regional'],r=>[r.regional],set=>set.regions)
   summary.addRow([])
   sideBySide('MBP vs TS PER NOP',['Regional','NOP'],r=>[r.regional,r.nop],set=>set.nops)
+  // PIC yang mengerjakan ticket MBP dan TS sekaligus ikut dihitung di baris MBP maupun TS pada
+  // kedua tabel di atas, sehingga PIC Total MBP + PIC Total TS bisa lebih besar dari PIC Total
+  // gabungan (sheet "Ringkasan Regional" dengan role Semua PIC / grafik atas).
+  const dualTotal=data.regions.reduce((a,r)=>a+(r.dual_role_pics||0),0)
+  if(dualTotal){summary.addRow([]);const note=summary.addRow([`Catatan: ${dualTotal} PIC mengerjakan ticket MBP dan TS sekaligus, sehingga ikut dihitung pada baris MBP maupun TS di kedua tabel di atas.`]);summary.mergeCells(note.number,1,note.number,16);note.getCell(1).font={italic:true,color:{argb:'FF7A5D12'}}}
 
   // Sheet "Data Infografis": tabel sumber untuk 4 grafik asli Excel di atas Ringkasan Regional.
   // Grafik ditambahkan oleh productivityWorkbookBuffer (ExcelJS tidak bisa menulis chart).

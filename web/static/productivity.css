@@ -64,3 +64,4 @@
 .prod-anomaly-section{display:flex;justify-content:space-between;align-items:center;gap:16px;margin:12px 0;padding:12px 16px;background:#fff0f2;border-left:4px solid #C34451}
 .prod-anomaly-section p{margin:4px 0 0;color:#62748a;font-size:13px}
 .prod-anomaly-list{margin:8px 0 0;padding-left:18px;font-size:13px;color:#1e2b3c}.prod-anomaly-list li{margin:2px 0}
+.prod-dual-note{margin:10px 22px 18px;padding:10px 14px;font-size:11px;line-height:1.6;background:#fff8e6;border:1px solid #f0d99a;color:#7a5d12;border-radius:4px}

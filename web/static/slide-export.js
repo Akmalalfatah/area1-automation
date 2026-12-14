@@ -97,7 +97,7 @@ ${text(W - 56, H - 26, 'A1 Operations Command Center · ' + today(), { size: 16,
     const regions = data.regions || [], nops = data.nops || [], cardH = 330;
     let body = '';
     const card = (x, y, w, hgt, title) => { body += `<rect x="${x + 1}" y="${y + 1}" width="${w - 2}" height="${hgt - 2}" fill="#FFFFFF" stroke="${SITE.border}" stroke-width="2"/>`; body += text(x + w / 2, y + 32, title, { size: 19, weight: 600, fill: SITE.navy, anchor: 'middle' }); };
-    // 1. PIC Total vs PIC Active per regional
+    // 1. PIC Total vs PIC Active per regional, dipecah MBP dan TS (4 batang per regional).
     { const x = 0, y = 0, w = 760, hgt = cardH; card(x, y, w, hgt, 'PIC Total vs PIC Active per Regional');
       const left = x + 66, right = x + w - 20, top = y + 72, base = y + hgt - 66, max = Math.max(50, Math.ceil(Math.max(1, ...regions.map(r => r.total_pics)) / 50) * 50);
       for (let i = 0; i <= 5; i++) { const gy = base - (base - top) * i / 5; body += `<line x1="${left}" x2="${right}" y1="${gy}" y2="${gy}" stroke="${SITE.grid}" stroke-width="1.5"/>`; body += text(left - 12, gy + 5, num(max * i / 5), { size: 14, fill: SITE.muted, anchor: 'end' }); }
@@ -134,8 +134,11 @@ ${text(W - 56, H - 26, 'A1 Operations Command Center · ' + today(), { size: 16,
     const sum = rows => { const t = { total_pics: 0, active_pics: 0, take_over: 0, check_in: 0, backup: 0, rh: 0 }; rows.forEach(r => Object.keys(t).forEach(k => { t[k] += Number(r[k]) || 0; })); t.backup_percent = t.check_in ? t.backup / t.check_in * 100 : null; return t; };
     const cells = r => r ? [num(r.total_pics), num(r.active_pics), num(r.take_over), num(r.check_in), num(r.backup), r.backup_percent == null ? '—' : num(r.backup_percent, 1) + '%', num(r.rh, 2)] : heads.map(() => '—');
     const key = r => r.regional + '|' + r.nop, find = (set, r) => set.nops.find(x => key(x) === key(r));
-    const list = data.nops || [], regW = 150, nopW = 170, x0 = 1, colW = (PW - 2 - regW - nopW) / 14, bandH = 28, headH = 30;
-    const rowH = (PH - 1 - y0 - bandH - headH) / (list.length + 1), fs = rowH >= 30 ? 15 : 14, xs = i => x0 + regW + nopW + colW * i, mid = ry => ry + rowH / 2 + fs * 0.36;
+    // PIC yang mengerjakan ticket MBP dan TS sekaligus ikut dihitung di baris MBP maupun TS
+    // di bawah, sehingga jumlahnya bisa lebih besar dari angka PIC Total gabungan di grafik atas.
+    const list = data.nops || [], dualTotal = list.reduce((a, r) => a + (r.dual_role_pics || 0), 0), noteH = dualTotal ? 26 : 0;
+    const regW = 150, nopW = 170, x0 = 1, colW = (PW - 2 - regW - nopW) / 14, bandH = 28, headH = 30;
+    const rowH = (PH - 1 - y0 - bandH - headH - noteH) / (list.length + 1), fs = rowH >= 30 ? 15 : 14, xs = i => x0 + regW + nopW + colW * i, mid = ry => ry + rowH / 2 + fs * 0.36;
     let b = `<rect x="${x0}" y="${y0}" width="${regW}" height="${bandH + headH}" fill="#17365D"/><rect x="${x0 + regW}" y="${y0}" width="${nopW}" height="${bandH + headH}" fill="#29496C"/>`;
     b += text(x0 + regW / 2, y0 + (bandH + headH) / 2 + 6, 'Regional', { size: 16, weight: 600, fill: '#FFFFFF', anchor: 'middle' }) + text(x0 + regW + nopW / 2, y0 + (bandH + headH) / 2 + 6, 'NOP', { size: 16, weight: 600, fill: '#FFFFFF', anchor: 'middle' });
     ['MBP', 'TS'].forEach((k, s) => { const sx = xs(s * 7); b += `<rect x="${sx}" y="${y0}" width="${colW * 7}" height="${bandH}" fill="${PAL[k][0]}"/>` + text(sx + colW * 3.5, y0 + 20, k, { size: 17, weight: 700, fill: '#FFFFFF', anchor: 'middle' });
@@ -152,6 +155,7 @@ ${text(W - 56, H - 26, 'A1 Operations Command Center · ' + today(), { size: 16,
     const ty = top + list.length * rowH;
     b += `<rect x="${x0}" y="${ty}" width="${regW + nopW}" height="${rowH}" fill="#D9E2EE"/>` + text(x0 + (regW + nopW) / 2, mid(ty), 'TOTAL', { size: fs, weight: 700, fill: SITE.navy, anchor: 'middle' });
     [['MBP', sum(mbp.nops)], ['TS', sum(ts.nops)]].forEach(([k, m], s) => { b += `<rect x="${xs(s * 7)}" y="${ty}" width="${colW * 7}" height="${rowH}" fill="${PAL[k][3]}"/>`; cells(m).forEach((v, c) => { b += text(xs(s * 7 + c) + colW / 2, mid(ty), v, { size: fs, weight: 700, anchor: 'middle' }); }); });
+    if (dualTotal) { const ny = ty + rowH + noteH / 2 + 5; b += text(x0 + 10, ny, `Catatan: ${dualTotal} PIC mengerjakan ticket MBP dan TS sekaligus, ikut dihitung pada baris MBP maupun TS di atas.`, { size: 13, fill: '#7A5D12', weight: 600 }); }
     return b;
   }
 
