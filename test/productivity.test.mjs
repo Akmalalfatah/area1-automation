@@ -66,7 +66,7 @@ test('page renders with bundled legacy React without Fragment or hooks',async()=
   assert.equal(typeof sandbox.window.ProductivityWorkspace,'function');
 });
 test('PIC name identifies type first; unnamed types use BPS or TS ticket prefixes',()=>{
-  assert.equal(p.productivityNameRole('BPS003-JBI-Nama'),'MBP');assert.equal(p.productivityNameRole('MBP-OKI-Nama'),'MBP');assert.equal(p.productivityNameRole('TS-MDN-Nama'),'TS');
+  assert.equal(p.productivityNameRole('BPS003-JBI-Nama'),'MBP');assert.equal(p.productivityNameRole('MBP-OKI-Nama'),'MBP');assert.equal(p.productivityNameRole('TS-MDN-Nama'),'TS');assert.equal(p.productivityNameRole('TS001-TKN-Nama'),'TS');assert.equal(p.productivityNameRole('BPS004-BNA- Nama'),'MBP');
   assert.equal(p.productivityNameRole('SATRIA'),null);assert.equal(p.productivityTicketRole('BPS-2026-001'),'MBP');assert.equal(p.productivityTicketRole('TS-2026-002'),'TS');assert.equal(p.productivityTicketRole('OTHER-001'),'unmapped');
 });
 test('mixed ticket types are split by role without duplicating totals; manual corrections can return to automatic',async()=>{
@@ -116,23 +116,40 @@ test('Excel export: Ringkasan Regional berisi 2 section MBP|TS berdampingan, lal
   const summary=book.getWorksheet('Ringkasan Regional'),cells=[];summary.eachRow({includeEmpty:true},row=>cells.push([row.number,row.getCell(1).value]));
   const [sec1]=cells.filter(([,x])=>x==='MBP vs TS PER REGIONAL').map(([n])=>n),[sec2]=cells.filter(([,x])=>x==='MBP vs TS PER NOP').map(([n])=>n);
   assert.ok(sec1<sec2);
-  assert.equal(summary.getRow(sec1+1).getCell(2).value,'MBP');assert.equal(summary.getRow(sec1+1).getCell(9).value,'TS');
-  assert.deepEqual(summary.getRow(sec2+2).values.slice(1,10),['Regional','NOP','PIC Total','PIC Active','Take Over Ticket','Visit','Backup','Backup %','Running Hours']);
+  assert.equal(summary.getRow(sec1+1).getCell(2).value,'MBP');assert.equal(summary.getRow(sec1+1).getCell(13).value,'TS');
+  assert.deepEqual(summary.getRow(sec2+2).values.slice(1),['Regional','NOP','Take Over Ticket','Visit','Backup','Backup %','Target','Score','Kategori','Take Over Ticket','Visit','Target','Score','Kategori']);
   assert.equal(summary.getRow(sec2+1).getCell(3).value,'MBP');assert.equal(summary.getRow(sec2+1).getCell(10).value,'TS');
   const nopSheet=book.worksheets[2],labels=[];nopSheet.eachRow({includeEmpty:true},row=>labels.push(row.getCell(1).value));
   assert.ok(String(labels[0]).startsWith('MBP · '));const tsAt=labels.findIndex(v=>String(v).startsWith('TS · '));assert.equal(labels[tsAt-1]??null,null);
-  assert.deepEqual(nopSheet.getRow(2).values.slice(1),['PIC','Take Over Ticket','Visit','Backup','Backup %','Running Hours']);
+  assert.deepEqual(nopSheet.getRow(2).values.slice(1),['PIC','Take Over Ticket','Visit','Backup','Backup %','Target','Score','Kategori']);
+  assert.deepEqual(nopSheet.getRow(tsAt+2).values.slice(1),['PIC','Take Over Ticket','Visit','Target','Score','Kategori']);
+  assert.equal(summary.getRow(sec2+2).values.slice(13).includes('Running Hours'),false);
   assert.equal(filename,'Productivity-PIC_2026-09-01_2026-09-14.xlsx');
+  // PIC MBP: Score = TO×1 + Visit×2 + Backup×3, Target = 6 × 3 site/hari × 14 hari, Kategori dari site/hari.
+  const scoreRow=nopSheet.getRow(3).values.slice(1);assert.equal(scoreRow[6],scoreRow[1]+scoreRow[2]*2+scoreRow[3]*3);assert.equal(scoreRow[5],6*3*14);assert.equal(scoreRow[7],p.productivityCategory(scoreRow[6],6,14));
+  {const rows=[];for(let r=sec2+3;summary.getRow(r).getCell(1).value!=='TOTAL';r++)rows.push(summary.getRow(r));const head=summary.getRow(sec2+2).values.slice(1),col=head.indexOf('Kategori')+1,row=rows.find(x=>x.getCell(col).value);assert.ok(row);assert.equal(summary.getCell(row.number,col).fill.fgColor.argb,'FF'+p.CATEGORY_COLOR[row.getCell(col).value][0])}
   const scoped=await p.productivityHierarchy({date_from:'2026-09-01',date_to:'2026-09-14',regional:'R02_Sumbagsel',nop:'JAMBI'});
   assert.deepEqual(scoped.regions.map(r=>r.regional),['R02_Sumbagsel']);assert.ok(scoped.nops.every(r=>r.nop==='JAMBI'));assert.ok(scoped.pics.every(r=>r.nop==='JAMBI'));
 });
 
-test('Excel export: 4 grafik di atas Ringkasan Regional asli Excel yang membaca tabelnya',async()=>{
+test('Excel export: 2 grafik di atas Ringkasan Regional asli Excel yang membaca tabelnya',async()=>{
   const {unzipSync,strFromU8}=await import('fflate');
   const {buffer}=await p.productivityWorkbookBuffer({date_from:'2026-09-01',date_to:'2026-09-14'});
   const files=unzipSync(new Uint8Array(buffer)),charts=Object.keys(files).filter(f=>/^xl\/charts\/chart\d+\.xml$/.test(f));
-  assert.equal(charts.length,4);
+  assert.equal(charts.length,2);
   assert.match(strFromU8(files[charts[0]]),/'Data Infografis'!\$C\$3:\$C\$5/);
   assert.match(strFromU8(files['[Content_Types].xml']),/drawingml\.chart\+xml/);
   assert.match(strFromU8(files['xl/worksheets/sheet1.xml']),/<drawing r:id=/);
+});
+
+test('Kategori per site/hari: batas skor = akumulasi bobot × n site/hari × jumlah hari',()=>{
+  // Skala acuan lama: <1 Kurang, 1 Cukup, 2 Baik, 3 Sangat Baik, ≥4 Istimewa (site/hari).
+  // MBP (bobot 6), 30 hari: Cukup mulai 180, Baik 360, Sangat Baik 540, Istimewa 720.
+  const c=v=>p.productivityCategory(v,6,30);
+  assert.deepEqual([0,179,180,359,360,539,540,719,720,2000].map(c),['Kurang','Kurang','Cukup','Cukup','Baik','Baik','Sangat Baik','Sangat Baik','Istimewa','Istimewa']);
+  // TS (bobot 3), 30 hari: Cukup 90, Baik 180, Sangat Baik 270, Istimewa 360.
+  assert.deepEqual([89,90,180,270,360].map(v=>p.productivityCategory(v,3,30)),['Kurang','Cukup','Baik','Sangat Baik','Istimewa']);
+  // Desember 31 hari: Baik MBP mulai 6 × 2 × 31 = 372.
+  assert.equal(p.productivityCategory(371,6,31),'Cukup');assert.equal(p.productivityCategory(372,6,31),'Baik');
+  assert.equal(p.productivityCategory(100,0,30),null);
 });

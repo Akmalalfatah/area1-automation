@@ -26,7 +26,8 @@ export function productivityDate(value){
   return Number.isFinite(+date)&&date.toISOString().slice(0,10)===v.slice(0,10)?v:null
 }
 export const productivityPicId=(regional,pic)=>createHash('sha256').update(regional+'\0'+pic).digest('hex').slice(0,24)
-export function productivityNameRole(pic){const token=text(pic).toUpperCase().match(/(?:^|[^A-Z0-9])(BPS\d*|MBP|TS)(?=$|[^A-Z0-9])/);return token?(token[1]==='TS'?'TS':'MBP'):null}
+// Jenis PIC dari nama: BPS001-…/MBP-… = MBP, TS001-…/TS-… = TS (nomor urut setelah BPS/TS boleh ada).
+export function productivityNameRole(pic){const token=text(pic).toUpperCase().match(/(?:^|[^A-Z0-9])(BPS\d*|MBP|TS\d*)(?=$|[^A-Z0-9])/);return token?(token[1].startsWith('TS')?'TS':'MBP'):null}
 export function productivityTicketRole(ticket){const token=text(ticket).toUpperCase().match(/^(BPS|TS)(?=[^A-Z]|$)/);return token?(token[1]==='TS'?'TS':'MBP'):'unmapped'}
 const automaticRowRole=row=>productivityNameRole(row.pic)||productivityTicketRole(row.ticket_no)
 export function productivityRow(raw,sourceRow){
@@ -141,23 +142,61 @@ async function context(query={}){
   for(const r of dataset.rows){if(!roster.has(r.pic_id))roster.set(r.pic_id,{id:r.pic_id,pic:r.pic,pic_source:r.pic_source,regional:r.regional,nops:[r.nop]})}
   const rowsByPic=new Map();for(const row of dataset.rows){if(!rowsByPic.has(row.pic_id))rowsByPic.set(row.pic_id,[]);rowsByPic.get(row.pic_id).push(row)}
   const pics=[...roster.values()].map(p=>{const manual=settings[p.id]?.role,name=productivityNameRole(p.pic),rows=rowsByPic.get(p.id)||[];const roles=manual&&manual!=='auto'?[manual]:name?[name]:rows.length?[...new Set(rows.map(automaticRowRole))]:p.auto_roles?.length?p.auto_roles:initial.roster.find(x=>x.id===p.id)?.auto_roles||['unmapped'];return{...p,roles,role:roles.join(' / '),role_source:manual&&manual!=='auto'?'manual':name?'name':'ticket',active:settings[p.id]?.active!==false}})
-  return {dataset,fileRoster,pics,rowsByPic,date,date_from,date_to,period,periods:[...new Set([...allMeta.map(x=>x.period),...periodsFor(initial)])].sort().reverse(),role:query.role||'all',nop:text(query.nop),search:text(query.search).toLowerCase()}
+  return {dataset,fileRoster,pics,rowsByPic,date,date_from,date_to,period,periods:[...new Set([...allMeta.map(x=>x.period),...periodsFor(initial)])].sort().reverse(),role:query.role||'all',nop:text(query.nop),search:text(query.search).toLowerCase(),clean:query.clean==='1'}
 }
 // Hitung aktivitas pada rentang [from, to]. Satu argumen tanggal = satu hari;
 // tanpa tanggal = seluruh baris.
 export const inProductivityRange=(value,from,to=from)=>!from||(!!value&&value.slice(0,10)>=from&&value.slice(0,10)<=to)
-export function measureProductivity(rows,from,to=from){
-  const m={take_over:0,check_in:0,backup:0,rh:0,anomalies:0}
+export function measureProductivity(rows,from,to=from,excludeAnomaly=false){
+  const m={take_over:0,check_in:0,backup:0,rh:0,anomalies:0,closing:0}
   for(const r of rows){
     const take=inProductivityRange(r.take_over_at,from,to),visit=inProductivityRange(r.check_in_at,from,to),backup=inProductivityRange(r.rh_start_at,from,to)
     if(take)m.take_over++
     if(visit&&r.check_in_recorded)m.check_in++
     if(backup&&r.backup_recorded)m.backup++
-    if(backup&&r.rh!==null){m.rh+=r.rh;if(r.anomaly)m.anomalies++}
+    if(backup&&r.rh!==null){if(r.anomaly)m.anomalies++;if(!r.anomaly||!excludeAnomaly)m.rh+=r.rh}
+    if(take&&String(r.status).toUpperCase()==='CLOSED')m.closing++
   }
   m.rh=Math.round(m.rh*100)/100;m.backup_percent=m.check_in?Math.round(m.backup/m.check_in*10000)/100:null
   return m
 }
+// Score & Target (bobot tetap, tidak bisa diatur):
+//   Score   = Take Over×1 + Visit×2 + Backup×3 (TS tidak punya backup).
+//   Target  = akumulasi bobot (MBP 1+2+3 = 6, TS 1+2 = 3) × target site/hari (MBP 3, TS 2)
+//             × jumlah hari Date From–Date To × jumlah PIC aktif (untuk baris agregat).
+//   Pencapaian = Score ÷ Target.
+export const PRODUCTIVITY_WEIGHT={take_over:1,check_in:2,backup:3}
+export const PRODUCTIVITY_WEIGHT_TOTAL={MBP:6,TS:3}
+export const PRODUCTIVITY_SITE_TARGET={MBP:3,TS:2}
+const daysInRange=(from,to)=>Math.max(1,Math.round((Date.parse(to+'T00:00:00Z')-Date.parse(from+'T00:00:00Z'))/86400000)+1)
+// Target site/hari satu PIC: ikut filter jenis; pada "Semua PIC" ikut jenis PIC itu sendiri.
+const roleOf=(c,p)=>c.role==='TS'||c.role==='MBP'?c.role:(p.roles||[]).includes('MBP')||!(p.roles||[]).includes('TS')?'MBP':'TS'
+// Poin target per hari satu PIC = akumulasi bobot × target site/hari (MBP 6×3 = 18, TS 3×2 = 6).
+const rateOf=(c,p)=>{const r=roleOf(c,p);return PRODUCTIVITY_WEIGHT_TOTAL[r]*PRODUCTIVITY_SITE_TARGET[r]}
+const weightOf=(c,p)=>PRODUCTIVITY_WEIGHT_TOTAL[roleOf(c,p)]
+// Kategori dari site per hari yang dicapai: Score ÷ (akumulasi bobot × jumlah hari).
+// Batas skor kategori n = akumulasi bobot × n site/hari × jumlah hari Date From–Date To,
+// Skala sama dengan file acuan lama (batas 240/480/720/960 = 1/2/3/4 site/hari dengan bobot 8):
+// <1 Kurang, 1 Cukup, 2 Baik, 3 Sangat Baik, ≥4 Istimewa. Contoh MBP 30 hari: Cukup ≥ 6×1×30 = 180,
+// Baik ≥ 360, Sangat Baik ≥ 540, Istimewa ≥ 720. Skala sama untuk MBP dan TS (TS: akumulasi bobot 3).
+export const PRODUCTIVITY_CATEGORIES=[[4,'Istimewa'],[3,'Sangat Baik'],[2,'Baik'],[1,'Cukup'],[0,'Kurang']]
+// Warna kategori (latar, teks), sama dengan skema kategori KPI di halaman lain situs ini.
+export const CATEGORY_COLOR={Kurang:['B42720','FFFFFF'],Cukup:['E9C644','1E2B3C'],Baik:['497FB8','FFFFFF'],'Sangat Baik':['5EAD64','FFFFFF'],Istimewa:['1C8A73','FFFFFF']}
+export const productivityCategory=(score,weights,days)=>{if(!weights)return null;const perDay=score/(weights*Math.max(1,days));return PRODUCTIVITY_CATEGORIES.find(([n])=>perDay>=n)[1]}
+// capacity = jumlah poin target per hari seluruh PIC aktif; weights = jumlah akumulasi bobotnya.
+const withScore=(m,days,capacity,weights)=>{
+  const W=PRODUCTIVITY_WEIGHT,score_take_over=m.take_over*W.take_over,score_visit=m.check_in*W.check_in,score_backup=m.backup*W.backup
+  const score=score_take_over+score_visit+score_backup,target=(capacity||0)*Math.max(1,days)
+  const achievement=target?Math.round(score/target*1000)/10:null
+  return{...m,capacity:capacity||0,score_pics:weights||0,score_take_over,score_visit,score_backup,score,target,achievement,category:productivityCategory(score,weights,days)}
+}
+// Rank: urutan Score tertinggi ke terendah di dalam satu kelompok (PIC per NOP, NOP se-Area 1;
+// selalu per jenis PIC karena data MBP dan TS dihitung terpisah). rank_total = jumlah anggota
+// kelompok, dipakai untuk warna Rank (atas hijau Istimewa, bawah merah Kurang).
+const withRank=rows=>{const sorted=[...rows].sort((a,b)=>(b.score||0)-(a.score||0));const rank=new Map(sorted.map((r,i)=>[r,i+1]));return rows.map(r=>({...r,rank:rank.get(r),rank_total:rows.length}))}
+// Warna Rank: skala 3 warna gaya Excel, hijau (Rank 1) → kuning (tengah) → merah (terbawah).
+const RANK_SCALE=[[99,190,123],[255,235,132],[248,105,107]]
+export const rankColor=(rank,total)=>{if(!rank||!total)return null;const t=total>1?(rank-1)/(total-1):0,[a,b,u]=t<=.5?[RANK_SCALE[0],RANK_SCALE[1],t*2]:[RANK_SCALE[1],RANK_SCALE[2],(t-.5)*2];return[a.map((v,i)=>Math.round(v+(b[i]-v)*u).toString(16).padStart(2,'0')).join('').toUpperCase(),'1E2B3C']}
 // Jumlah PIC di file SWFM untuk regional/NOP/jenis yang dipilih, aktif atau tidak.
 function totalPics(c,regional){
   const byId=c.picById||(c.picById=new Map(c.pics.map(p=>[p.id,p])))
@@ -165,28 +204,31 @@ function totalPics(c,regional){
     const p=byId.get(r.id);if(r.regional!==regional||(p&&!p.active))return false
     if(c.nop&&!r.nops.includes(c.nop))return false
     const roles=p&&p.role_source!=='ticket'?p.roles:r.auto_roles
+    if(c.clean&&roles.includes('MBP')&&roles.includes('TS'))return false
     if(c.role!=='all'&&!roles.includes(c.role))return false
     return !c.search||[r.pic,r.regional,...r.nops].join(' ').toLowerCase().includes(c.search)
   }).length
 }
-const filterPics=(c,region)=>c.pics.filter(p=>p.active&&(!region||p.regional===region)&&(c.role==='all'||p.roles.includes(c.role))&&(!c.nop||p.nops.includes(c.nop))&&(!c.search||[p.pic,p.regional,...p.nops].join(' ').toLowerCase().includes(c.search)))
+// `clean=1` (dipakai Image Slide): PIC yang mengerjakan ticket MBP dan TS sekaligus dibuang
+// sepenuhnya, bukan sekadar dicatat, agar tampilan slide bersih dari ambiguitas MBP/TS.
+const filterPics=(c,region)=>c.pics.filter(p=>p.active&&(!region||p.regional===region)&&(c.role==='all'||p.roles.includes(c.role))&&(!c.clean||!(p.roles.includes('MBP')&&p.roles.includes('TS')))&&(!c.nop||p.nops.includes(c.nop))&&(!c.search||[p.pic,p.regional,...p.nops].join(' ').toLowerCase().includes(c.search)))
 // PIC yang mengerjakan ticket MBP dan TS sekaligus (role otomatis tertebak dari nomor
 // ticket, bukan dari nama). Mereka ikut dihitung di breakdown MBP maupun TS, sehingga
 // jumlah tabel MBP+TS bisa lebih besar dari angka gabungan (All) yang menghitung orang unik.
-const dualRolePics=(c,region)=>c.pics.filter(p=>p.active&&(!region||p.regional===region)&&p.roles.includes('MBP')&&p.roles.includes('TS')&&(!c.nop||p.nops.includes(c.nop))&&(!c.search||[p.pic,p.regional,...p.nops].join(' ').toLowerCase().includes(c.search))).length
+const dualRolePics=(c,region)=>c.clean?0:c.pics.filter(p=>p.active&&(!region||p.regional===region)&&p.roles.includes('MBP')&&p.roles.includes('TS')&&(!c.nop||p.nops.includes(c.nop))&&(!c.search||[p.pic,p.regional,...p.nops].join(' ').toLowerCase().includes(c.search))).length
 const matchingRow=(c,p,r)=>(!c.nop||r.nop===c.nop)&&(c.role==='all'||(p.role_source==='manual'?p.roles.includes(c.role):automaticRowRole(r)===c.role))
-function metricsFor(c,p,nop=null){return measureProductivity((c.rowsByPic.get(p.id)||[]).filter(r=>matchingRow(c,p,r)&&(!nop||r.nop===nop)),c.date_from,c.date_to)}
+function metricsFor(c,p,nop=null){return measureProductivity((c.rowsByPic.get(p.id)||[]).filter(r=>matchingRow(c,p,r)&&(!nop||r.nop===nop)),c.date_from,c.date_to,c.clean)}
 function responseMeta(c){const d=c.dataset;return{date:c.date,date_from:c.date_from,date_to:c.date_to,data_available:(d.dates||[]).some(x=>x>=c.date_from&&x<=c.date_to),period:c.period,periods:c.periods,source:{filename:d.filename||null,upload_date:d.upload_date||null,date_start:d.date_start,date_end:d.date_end,kind:d.source},nops:[...new Set(c.pics.flatMap(p=>p.nops))].filter(Boolean).sort(),unmapped_pics:c.pics.filter(p=>p.active&&p.roles.includes('unmapped')).length,method:{daily:'Tanggal masing-masing aktivitas dalam rentang Date From - Date To',backup_percent:'Backup / Check-in × 100%',rh:'Nilai RH Excel pada tanggal RH Start Time'},role:c.role}}
 export async function productivitySummary(query={}){
   const c=await context(query),regions=PRODUCTIVITY_REGIONS.map(regional=>{
-    const pics=filterPics(c,regional),byId=new Map(pics.map(p=>[p.id,p])),rows=c.dataset.rows.filter(r=>byId.has(r.pic_id)&&matchingRow(c,byId.get(r.pic_id),r)),m=measureProductivity(rows,c.date_from,c.date_to)
-    const active_pics=pics.filter(p=>{const x=metricsFor(c,p);return x.take_over||x.check_in||x.backup}).length
-    return{regional,total_pics:Math.max(totalPics(c,regional),active_pics),active_pics,dual_role_pics:dualRolePics(c,regional),...m}
+    const pics=filterPics(c,regional),byId=new Map(pics.map(p=>[p.id,p])),rows=c.dataset.rows.filter(r=>byId.has(r.pic_id)&&matchingRow(c,byId.get(r.pic_id),r)),m=measureProductivity(rows,c.date_from,c.date_to,c.clean)
+    const active=pics.filter(p=>{const x=metricsFor(c,p);return x.take_over||x.check_in||x.backup}),active_pics=active.length
+    return withScore({regional,total_pics:Math.max(totalPics(c,regional),active_pics),active_pics,dual_role_pics:dualRolePics(c,regional),...m},daysInRange(c.date_from,c.date_to),active.reduce((a,p)=>a+rateOf(c,p),0),active.reduce((a,p)=>a+weightOf(c,p),0))
   })
   // Ratio of summed numerators/denominators; never average regional percentages.
-  const total=regions.reduce((a,r)=>{for(const k of ['total_pics','active_pics','dual_role_pics','take_over','check_in','backup','rh','anomalies'])a[k]=(a[k]||0)+r[k];return a},{})
+  const total=regions.reduce((a,r)=>{for(const k of ['total_pics','active_pics','dual_role_pics','take_over','check_in','closing','backup','rh','anomalies','capacity','score_pics'])a[k]=(a[k]||0)+r[k];return a},{})
   total.rh=Math.round(total.rh*100)/100;total.backup_percent=total.check_in?Math.round(total.backup/total.check_in*10000)/100:null
-  return{...responseMeta(c),regions,total}
+  return{...responseMeta(c),regions,total:withScore(total,daysInRange(c.date_from,c.date_to),total.capacity,total.score_pics)}
 }
 function pagination(query,count){const page=Number(query.page||1);if(!Number.isSafeInteger(page)||page<1)throw fail('Halaman tidak valid.');return{page:Math.min(page,Math.max(1,Math.ceil(count/50))),page_size:50,total:count,total_pages:Math.max(1,Math.ceil(count/50))}}
 // Ringkasan per NOP dalam satu regional: hanya baris ticket NOP tersebut.
@@ -195,19 +237,31 @@ function nopSummary(c,regional,nops){
   try{
     return nops.map(nop=>{
       c.nop=nop
-      const pics=filterPics(c,regional),byId=new Map(pics.map(p=>[p.id,p])),rows=c.dataset.rows.filter(r=>byId.has(r.pic_id)&&matchingRow(c,byId.get(r.pic_id),r)),m=measureProductivity(rows,c.date_from,c.date_to)
-      const active_pics=pics.filter(p=>{const x=metricsFor(c,p);return x.take_over||x.check_in||x.backup}).length
-      return{regional,nop,total_pics:Math.max(totalPics(c,regional),active_pics),active_pics,dual_role_pics:dualRolePics(c,regional),...m}
+      const pics=filterPics(c,regional),byId=new Map(pics.map(p=>[p.id,p])),rows=c.dataset.rows.filter(r=>byId.has(r.pic_id)&&matchingRow(c,byId.get(r.pic_id),r)),m=measureProductivity(rows,c.date_from,c.date_to,c.clean)
+      const active=pics.filter(p=>{const x=metricsFor(c,p);return x.take_over||x.check_in||x.backup}),active_pics=active.length
+      return withScore({regional,nop,total_pics:Math.max(totalPics(c,regional),active_pics),active_pics,dual_role_pics:dualRolePics(c,regional),...m},daysInRange(c.date_from,c.date_to),active.reduce((a,p)=>a+rateOf(c,p),0),active.reduce((a,p)=>a+weightOf(c,p),0))
     })
   }finally{c.nop=saved}
 }
+// Rank NOP se-Area 1 (semua regional digabung), tetap mengikuti filter jenis PIC.
+function areaNopRanks(c){
+  const saved=c.nop;c.nop=''
+  try{
+    const all=PRODUCTIVITY_REGIONS.flatMap(regional=>nopSummary(c,regional,[...new Set(c.pics.filter(p=>p.regional===regional).flatMap(p=>p.nops))].filter(Boolean).sort()))
+    return new Map(withRank(all).map(r=>[r.regional+'|'+r.nop,{rank:r.rank,rank_total:r.rank_total}]))
+  }finally{c.nop=saved}
+}
+const withAreaRank=(c,rows)=>{const ranks=areaNopRanks(c);return rows.map(r=>({...r,...ranks.get(r.regional+'|'+r.nop)}))}
 export async function productivityRegion(regional,query={}){
   if(!PRODUCTIVITY_REGIONS.includes(regional))throw fail('Regional tidak ditemukan.',404)
   const c=await context(query),nops=[...new Set(c.pics.filter(p=>p.regional===regional).flatMap(p=>p.nops))].filter(Boolean).sort()
   if(c.nop&&!nops.includes(c.nop))c.nop=''
-  const all=filterPics(c,regional).map(p=>({...p,...metricsFor(c,p)})).sort((a,b)=>(b.take_over+b.check_in+b.backup)-(a.take_over+a.check_in+a.backup)||a.pic.localeCompare(b.pic,'id'))
+  // Final Rank dihitung per kelompok NOP (sama seperti rank di file acuan, per blok NOP).
+  const days=daysInRange(c.date_from,c.date_to),byNop=new Map()
+  for(const p of filterPics(c,regional)){const key=c.nop||p.nops[0]||'';if(!byNop.has(key))byNop.set(key,[]);byNop.get(key).push({...p,...withScore(metricsFor(c,p),days,rateOf(c,p),weightOf(c,p))})}
+  const all=[...byNop.values()].flatMap(withRank).sort((a,b)=>(b.take_over+b.check_in+b.backup)-(a.take_over+a.check_in+a.backup)||a.pic.localeCompare(b.pic,'id'))
   const paging=pagination(query,all.length),summary=(await productivitySummary({...query,date:undefined,date_from:c.date_from,date_to:c.date_to,nop:c.nop})).regions.find(r=>r.regional===regional)
-  return{...responseMeta(c),regional,nops,nop:c.nop,summary,nop_summary:nopSummary(c,regional,nops),pagination:paging,pics:all.slice((paging.page-1)*50,paging.page*50)}
+  return{...responseMeta(c),regional,nops,nop:c.nop,summary,nop_summary:withAreaRank(c,nopSummary(c,regional,nops)),pagination:paging,pics:all.slice((paging.page-1)*50,paging.page*50)}
 }
 export async function productivityTickets(query={}){
   const c=await context(query),pic=c.pics.find(p=>p.id===query.pic_id)
@@ -246,11 +300,12 @@ export async function productivityHierarchy(query={}){
     nops.push(...nopSummary(c,regional,names))
     for(const nop of names){
       c.nop=nop
-      pics.push(...filterPics(c,regional).map(p=>({regional,nop,pic:p.pic,role:p.role,...metricsFor(c,p,nop)})).sort((a,b)=>activity(b)-activity(a)||a.pic.localeCompare(b.pic,'id')))
+      const nopPics=filterPics(c,regional).map(p=>({regional,nop,pic:p.pic,role:p.role,...withScore(metricsFor(c,p,nop),daysInRange(c.date_from,c.date_to),rateOf(c,p),weightOf(c,p))}))
+      pics.push(...withRank(nopPics).sort((a,b)=>activity(b)-activity(a)||a.pic.localeCompare(b.pic,'id')))
     }
     c.nop=''
   }
-  return{...responseMeta(c),regional:regionalFilter,nop:nopFilter,regions,nops,pics}
+  return{...responseMeta(c),regional:regionalFilter,nop:nopFilter,regions,nops:withAreaRank(c,nops),pics}
 }
 export async function productivityWorkbook(query={}){
   // Sheet 1 ringkasan regional, sheet 2 perbandingan MBP vs TS per regional
@@ -261,15 +316,19 @@ export async function productivityWorkbook(query={}){
   const light='FFE8EEF6'
   // Tanpa desain: tidak ada judul, border, atau ukuran font khusus; hanya warna isi sel.
   const newSheet=(name,_title,widths)=>{const sheet=book.addWorksheet(name);sheet.columns=widths.map(width=>({width}));return sheet}
-  const numFmt=header=>header==='Backup %'?'0.0%':header==='Running Hours'?'#,##0.00':'#,##0'
+  const numFmt=header=>header==='Backup %'||header==='Pencapaian'?'0.0%':'#,##0'
   const paint=(cell,bg,color)=>{cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:bg}};if(color)cell.font={color:{argb:color}}}
   const band=(sheet,label,width,color)=>{const row=sheet.addRow([label]);for(let col=1;col<=width;col++)paint(row.getCell(col),color,'FFFFFFFF')}
   // Palet per jenis PIC: MBP biru, TS oranye; tabel umum memakai navy.
   const PALETTE={base:{band:'FF17365D',head:'FF29496C',zebra:light,total:'FFD9E2EE'},MBP:{band:'FF1F5FA8',head:'FF2F7BD0',zebra:'FFE3EFFC',total:'FFC4DCF5'},TS:{band:'FFC2410C',head:'FFE8743B',zebra:'FFFDEBDD',total:'FFF9CFAF'}}
-  const table=(sheet,headers,rows,numberFrom,{total=null,palette=PALETTE.base}={})=>{
+  // Kolom Score tebal; Kategori diberi warna sesuai kategorinya.
+  const highlight=(cell,header,value)=>{if(header==='Score')cell.font={...cell.font,bold:true};else if(header==='Kategori'){const c=CATEGORY_COLOR[value];if(c)paint(cell,'FF'+c[0],'FF'+c[1]);cell.font={...cell.font,bold:true}}}
+  // marks[i] = true: baris PIC yang muncul di MBP dan TS sekaligus, diberi latar kuning.
+  const DUAL_FILL='FFFFF2CC'
+  const table=(sheet,headers,rows,numberFrom,{total=null,palette=PALETTE.base,marks=[]}={})=>{
     const head=sheet.addRow(headers);for(let col=1;col<=headers.length;col++)paint(head.getCell(col),palette.head,'FFFFFFFF')
     const all=total?[...rows,total]:rows
-    all.forEach((values,index)=>{const isTotal=total&&index===rows.length,row=sheet.addRow(values);for(let col=1;col<=headers.length;col++){const cell=row.getCell(col);if(isTotal)paint(cell,palette.total);else if(index%2)paint(cell,palette.zebra);if(col>=numberFrom)cell.numFmt=numFmt(headers[col-1])}})
+    all.forEach((values,index)=>{const isTotal=total&&index===rows.length,row=sheet.addRow(values);for(let col=1;col<=headers.length;col++){const cell=row.getCell(col);if(isTotal)paint(cell,palette.total);else if(marks[index])paint(cell,DUAL_FILL);else if(index%2)paint(cell,palette.zebra);if(col>=numberFrom)cell.numFmt=numFmt(headers[col-1]);highlight(cell,headers[col-1],values[col-1])}})
     if(!rows.length)sheet.addRow(['Tidak ada data pada filter ini.'])
   }
   const pct=r=>r.backup_percent===null||r.backup_percent===undefined?null:r.backup_percent/100
@@ -277,39 +336,44 @@ export async function productivityWorkbook(query={}){
   const metricValues=r=>[r.total_pics,r.active_pics,r.take_over,r.check_in,r.backup,pct(r),r.rh]
   const sum=(rows,key)=>rows.reduce((total,r)=>total+(Number(r[key])||0),0)
   // Backup % = Backup ÷ Visit (check-in), sama dengan baris regional/NOP dan website.
-  const totals=rows=>{const visit=sum(rows,'check_in'),backup=sum(rows,'backup');return{total_pics:sum(rows,'total_pics'),active_pics:sum(rows,'active_pics'),take_over:sum(rows,'take_over'),check_in:visit,backup,backup_percent:visit?backup/visit*100:null,rh:sum(rows,'rh'),anomalies:sum(rows,'anomalies')}}
+  const totals=rows=>{const visit=sum(rows,'check_in'),backup=sum(rows,'backup'),active_pics=sum(rows,'active_pics'),base={total_pics:sum(rows,'total_pics'),active_pics,take_over:sum(rows,'take_over'),check_in:visit,closing:sum(rows,'closing'),backup,backup_percent:visit?backup/visit*100:null,rh:sum(rows,'rh'),anomalies:sum(rows,'anomalies')};return withScore(base,daysInRange(data.date_from,data.date_to),sum(rows,'capacity'),sum(rows,'score_pics'))}
 
   // Sheet 1 "Ringkasan Regional": dua section, MBP (kiri, biru) dan TS (kanan, oranye) berdampingan.
   //  1) MBP vs TS per regional.  2) MBP vs TS per NOP.
-  const CHART_ROWS=42
-  const summary=newSheet('Ringkasan Regional','',[20,20,...Array(14).fill(16)])
-  const sideHeaders=['PIC Total','PIC Active','Take Over Ticket','Visit','Backup','Backup %','Running Hours']
-  const sideValues=r=>r?[r.total_pics,r.active_pics,r.take_over,r.check_in,r.backup,pct(r),r.rh]:sideHeaders.map(()=>null)
+  const CHART_ROWS=44
+  const summary=newSheet('Ringkasan Regional','',[20,20,...Array(20).fill(15)])
+  // Kolom MBP: Take Over, Visit, Backup, Backup %; TS: Take Over, Visit (TS tidak punya tugas
+  // backup). Lalu Target, Score, dan Kategori di akhir.
+  const scoreHeadersFor=role=>['Take Over Ticket','Visit',...(role==='TS'?[]:['Backup','Backup %']),'Target','Score','Kategori']
+  const scoreValuesFor=role=>r=>[r.take_over,r.check_in,...(role==='TS'?[]:[r.backup,pct(r)]),r.target,r.score,r.category??null]
+  const sideHeadersFor=scoreHeadersFor
+  const sideValuesFor=role=>r=>r?scoreValuesFor(role)(r):sideHeadersFor(role).map(()=>null)
   const sideBySide=(title,keyHeaders,keyOf,rowsOf)=>{
-    const k=keyHeaders.length,w=k+sideHeaders.length*2
+    const k=keyHeaders.length,hMbp=sideHeadersFor('MBP'),hTs=sideHeadersFor('TS'),nMbp=hMbp.length,nTs=hTs.length,w=k+nMbp+nTs
     // Judul: merge selebar tabel, tebal, rata tengah, tanpa warna.
     const titleRow=summary.addRow([title]);summary.mergeCells(titleRow.number,1,titleRow.number,w)
     titleRow.getCell(1).font={bold:true};titleRow.getCell(1).alignment={horizontal:'center'}
-    const n=sideHeaders.length,center={horizontal:'center',vertical:'middle'}
-    const labels=summary.addRow([...keyHeaders,'MBP',...Array(n-1).fill(''),'TS',...Array(n-1).fill('')])
-    const head=summary.addRow([...keyHeaders,...sideHeaders,...sideHeaders])
+    const center={horizontal:'center',vertical:'middle'}
+    const labels=summary.addRow([...keyHeaders,'MBP',...Array(nMbp-1).fill(''),'TS',...Array(nTs-1).fill('')])
+    const head=summary.addRow([...keyHeaders,...hMbp,...hTs])
     // Kolom kunci (Regional/NOP) di-merge dua baris; label MBP dan TS di-merge selebar kolomnya.
     const keyColors=['FF17365D','FF29496C']
     for(let col=1;col<=k;col++){paint(labels.getCell(col),keyColors[col-1],'FFFFFFFF');summary.mergeCells(labels.number,col,head.number,col);labels.getCell(col).alignment=center}
-    for(const [start,kind] of [[k+1,'MBP'],[k+n+1,'TS']]){for(let col=start;col<start+n;col++){paint(labels.getCell(col),PALETTE[kind].band,'FFFFFFFF');paint(head.getCell(col),PALETTE[kind].head,'FFFFFFFF');head.getCell(col).alignment=center}summary.mergeCells(labels.number,start,labels.number,start+n-1);labels.getCell(start).alignment=center}
+    for(const [start,kind,n] of [[k+1,'MBP',nMbp],[k+nMbp+1,'TS',nTs]]){for(let col=start;col<start+n;col++){paint(labels.getCell(col),PALETTE[kind].band,'FFFFFFFF');paint(head.getCell(col),PALETTE[kind].head,'FFFFFFFF');head.getCell(col).alignment=center}summary.mergeCells(labels.number,start,labels.number,start+n-1);labels.getCell(start).alignment=center}
     const mbpRows=rowsOf(mbp),tsRows=rowsOf(ts),keys=[]
     for(const r of [...data[keyHeaders.length>1?'nops':'regions']])keys.push(keyOf(r))
     for(const r of [...mbpRows,...tsRows])if(!keys.some(x=>x.join('|')===keyOf(r).join('|')))keys.push(keyOf(r))
     const find=(rows,key)=>rows.find(r=>keyOf(r).join('|')===key.join('|'))
-    const lines=keys.map(key=>[...key,...sideValues(find(mbpRows,key)),...sideValues(find(tsRows,key))])
-    lines.push(['TOTAL',...Array(k-1).fill(''),...sideValues(mbpRows.length?totals(mbpRows):null),...sideValues(tsRows.length?totals(tsRows):null)])
+    const sideValuesMbp=sideValuesFor('MBP'),sideValuesTs=sideValuesFor('TS')
+    const lines=keys.map(key=>[...key,...sideValuesMbp(find(mbpRows,key)),...sideValuesTs(find(tsRows,key))])
+    lines.push(['TOTAL',...Array(k-1).fill(''),...sideValuesMbp(mbpRows.length?totals(mbpRows):null),...sideValuesTs(tsRows.length?totals(tsRows):null)])
     const first=summary.rowCount+1
-    lines.forEach((values,index)=>{const isTotal=index===lines.length-1,row=summary.addRow(values);for(let col=1;col<=w;col++){const cell=row.getCell(col),kind=col<=k?'base':col<=k+sideHeaders.length?'MBP':'TS';if(isTotal){paint(cell,PALETTE[kind].total);cell.font={bold:true}}else if(index%2)paint(cell,PALETTE[kind].zebra);cell.alignment=center;if(col>k)cell.numFmt=numFmt(sideHeaders[(col-k-1)%sideHeaders.length])}})
+    lines.forEach((values,index)=>{const isTotal=index===lines.length-1,row=summary.addRow(values);for(let col=1;col<=w;col++){const cell=row.getCell(col),kind=col<=k?'base':col<=k+nMbp?'MBP':'TS',heads=col<=k?null:col<=k+nMbp?hMbp:hTs,hi=col<=k?-1:col<=k+nMbp?col-k-1:col-k-nMbp-1;if(isTotal){paint(cell,PALETTE[kind].total);cell.font={bold:true}}else if(index%2)paint(cell,PALETTE[kind].zebra);cell.alignment=center;if(heads){cell.numFmt=numFmt(heads[hi]);highlight(cell,heads[hi],values[col-1])}}})
     // Regional ditulis sekali per kelompok NOP (merge vertikal, tebal); TOTAL merge selebar kolom kunci.
     for(let r=first;r<first+lines.length-1;){let end=r;while(end+1<first+lines.length-1&&summary.getCell(end+1,1).value===summary.getCell(r,1).value)end++;const cell=summary.getCell(r,1);cell.font={bold:true};if(k>1){for(let x=r;x<=end;x++)summary.getCell(x,1).fill={type:'pattern',pattern:'none'};if(end>r)summary.mergeCells(r,1,end,1)}cell.alignment=center;r=end+1}
     const totalRow=first+lines.length-1;if(k>1)summary.mergeCells(totalRow,1,totalRow,k);summary.getCell(totalRow,1).alignment=center
   }
-  // Baris 1–42 dikosongkan untuk 4 infografis (2×2); tabel dimulai sesudahnya.
+  // Baris 1–44 dikosongkan untuk 2 infografis berdampingan; tabel dimulai sesudahnya.
   for(let i=0;i<CHART_ROWS;i++)summary.addRow([])
   sideBySide('MBP vs TS PER REGIONAL',['Regional'],r=>[r.regional],set=>set.regions)
   summary.addRow([])
@@ -318,53 +382,55 @@ export async function productivityWorkbook(query={}){
   // kedua tabel di atas, sehingga PIC Total MBP + PIC Total TS bisa lebih besar dari PIC Total
   // gabungan (sheet "Ringkasan Regional" dengan role Semua PIC / grafik atas).
   const dualTotal=data.regions.reduce((a,r)=>a+(r.dual_role_pics||0),0)
-  if(dualTotal){summary.addRow([]);const note=summary.addRow([`Catatan: ${dualTotal} PIC mengerjakan ticket MBP dan TS sekaligus, sehingga ikut dihitung pada baris MBP maupun TS di kedua tabel di atas.`]);summary.mergeCells(note.number,1,note.number,16);note.getCell(1).font={italic:true,color:{argb:'FF7A5D12'}}}
+  if(dualTotal){summary.addRow([]);const note=summary.addRow([`Catatan: ${dualTotal} PIC mengerjakan ticket MBP dan TS sekaligus, sehingga ikut dihitung pada baris MBP maupun TS di kedua tabel di atas.`]);summary.mergeCells(note.number,1,note.number,20);note.getCell(1).font={italic:true,color:{argb:'FF7A5D12'}}}
+
 
   // Sheet "Data Infografis": tabel sumber untuk 4 grafik asli Excel di atas Ringkasan Regional.
   // Grafik ditambahkan oleh productivityWorkbookBuffer (ExcelJS tidak bisa menulis chart).
-  const INFO='Data Infografis',REGION_COLORS={R01_Sumbagut:'C0392B',R02_Sumbagsel:'1F6FB2',R10_Sumbagteng:'C28A0C'}
-  const info=newSheet(INFO,'',[22,14,14,14]),charts=[],rate=r=>r.total_pics?r.active_pics/r.total_pics:0
-  const infoTable=(heading,label,rows,color)=>{
-    const top=info.rowCount+1,titleRow=info.addRow([heading]);titleRow.getCell(1).font={bold:true}
-    const head=info.addRow([label,'PIC Total','PIC Active','% Active']);for(let col=1;col<=4;col++){paint(head.getCell(col),'FF'+color,'FFFFFFFF');head.getCell(col).alignment={horizontal:'center'}}
-    const first=info.rowCount+1
-    rows.forEach((r,i)=>{const n=first+i,row=info.addRow([r.label,r.total_pics,r.active_pics,{formula:`IFERROR(C${n}/B${n},0)`,result:rate(r)}]);row.getCell(4).numFmt='0.0%';for(let col=2;col<=4;col++)row.getCell(col).alignment={horizontal:'center'}})
-    return {top,head:head.number,first,last:first+rows.length-1}
+  const INFO='Data Infografis'
+  const info=newSheet(INFO,'',[22,22,14,14,14,14]),charts=[]
+  // Satu tabel sumber + grafik per level: Score MBP biru vs TS oranye, angka Score di batang.
+  const scoreOf=r=>r?.score||0
+  const scoreChart=({heading,title,rows,keyed,direction,reverse})=>{
+    if(!rows.length)return
+    if(info.rowCount)info.addRow([])
+    info.addRow([heading]).getCell(1).font={bold:true}
+    const head=info.addRow(['Regional','NOP','Score MBP','Score TS']);for(let col=1;col<=4;col++){paint(head.getCell(col),col<=2?'FF17365D':col===3?PALETTE.MBP.head:PALETTE.TS.head,'FFFFFFFF');head.getCell(col).alignment={horizontal:'center'}}
+    const first=info.rowCount+1,groups=rows.map((r,i)=>keyed?(i&&rows[i-1].regional===r.regional?'':r.regional.replace('_',' ')):r.regional.replace('_',' '))
+    rows.forEach((r,i)=>{const row=info.addRow([groups[i]||null,keyed?r.nop:'',scoreOf(r.m),scoreOf(r.t)]);for(const col of [3,4])row.getCell(col).numFmt='#,##0';for(let col=3;col<=4;col++)row.getCell(col).alignment={horizontal:'center'}})
+    const max=Math.max(...rows.flatMap(r=>[scoreOf(r.m),scoreOf(r.t)]),0.0001)
+    const labelled=key=>rows.map(r=>{const v=scoreOf(r[key]),short=v<max*0.3;return{label:Math.round(v).toLocaleString('id-ID'),labelPos:short?'outEnd':'inEnd',labelColor:short?'1E2B3C':'FFFFFF'}})
+    const series=(name,col,key,color)=>({name,nameCell:{col,row:head.number},col,values:rows.map(r=>scoreOf(r[key])),color,points:labelled(key)})
+    const categories=keyed?{groupCol:'A',col:'B',from:first,to:first+rows.length-1,values:rows.map(r=>r.nop),groups}:{col:'A',from:first,to:first+rows.length-1,values:groups}
+    charts.push({spec:{title,sheet:INFO,direction,reverse,legend:true,format:'#,##0',categories,series:[series('MBP','C','m',PALETTE.MBP.head.slice(2)),series('TS','D','t',PALETTE.TS.head.slice(2))]}})
   }
-  const regionRows=data.regions.map(r=>({...r,label:r.regional}))
-  if(regionRows.length){
-    const t=infoTable('PIC TOTAL vs PIC ACTIVE PER REGIONAL','Regional',regionRows,'17365D'),values=k=>regionRows.map(r=>r[k])
-    charts.push({spec:{title:'PIC Total vs PIC Active per Regional',sheet:INFO,direction:'col',legend:true,categories:{col:'A',from:t.first,to:t.last,values:values('regional')},series:[
-      {name:'PIC Total',nameCell:{col:'B',row:t.head},col:'B',values:values('total_pics'),color:'8A9BB0',alpha:0.35,points:regionRows.map(r=>({color:REGION_COLORS[r.regional]||'29496C',alpha:0.3}))},
-      {name:'PIC Active',nameCell:{col:'C',row:t.head},col:'C',values:values('active_pics'),color:'17365D',points:regionRows.map(r=>({color:REGION_COLORS[r.regional]||'29496C'}))}]}})
-  }
-  for(const regional of data.regions.map(r=>r.regional)){
-    const color=REGION_COLORS[regional]||'29496C',rows=data.nops.filter(r=>r.regional===regional).map(r=>({...r,label:r.nop})).sort((a,b)=>rate(a)-rate(b)||a.nop.localeCompare(b.nop))
-    if(!rows.length)continue
-    const t=infoTable(`% PIC ACTIVE PER NOP · ${regional.replace('_',' ').toUpperCase()}`,'NOP',rows,color)
-    // Opacity mengikuti urutan: NOP dengan persentase terendah paling pekat.
-    const points=rows.map((_,i)=>({color,alpha:rows.length>1?1-0.6*i/(rows.length-1):1}))
-    charts.push({spec:{title:`% PIC Active per NOP · ${regional.replace('_',' ')} (terendah di atas)`,sheet:INFO,direction:'bar',reverse:true,format:'0.0%',max:1,categories:{col:'A',from:t.first,to:t.last,values:rows.map(r=>r.nop)},series:[{name:'% Active',nameCell:{col:'D',row:t.head},col:'D',values:rows.map(rate),color,points}]}})
-  }
+  const findIn=(list,r,keyed)=>list.find(x=>x.regional===r.regional&&(!keyed||x.nop===r.nop))
+  scoreChart({heading:'SCORE PER REGIONAL · MBP vs TS',title:'Score per Regional · MBP vs TS',direction:'col',rows:data.regions.map(r=>({regional:r.regional,m:findIn(mbp.regions,r),t:findIn(ts.regions,r)}))})
+  // Per NOP: dikelompokkan per regional, diurutkan dari Score MBP tertinggi (= Rank MBP).
+  scoreChart({heading:'SCORE PER NOP · MBP vs TS · SEMUA REGIONAL',title:'Score per NOP · MBP vs TS (Score MBP tertinggi di atas tiap regional)',direction:'bar',reverse:true,keyed:true,
+    rows:data.regions.flatMap(g=>data.nops.filter(r=>r.regional===g.regional).map(r=>({regional:r.regional,nop:r.nop,m:findIn(mbp.nops,r,true),t:findIn(ts.nops,r,true)})).sort((x,y)=>scoreOf(y.m)-scoreOf(x.m)||x.nop.localeCompare(y.nop)))})
 
   // Sheet berikutnya: satu sheet per NOP, PIC MBP di atas dan PIC TS langsung di bawah.
-  const picHeaders=['PIC','Take Over Ticket','Visit','Backup','Backup %','Running Hours']
-  const picValues=r=>[r.pic,r.take_over,r.check_in,r.backup,pct(r),r.rh]
+  // TS tidak punya tugas backup, jadi Backup, Backup %, dan Running Hours dihilangkan khusus untuk TS.
+  const isDual=r=>String(r.role||'').split(' / ').includes('MBP')&&String(r.role||'').split(' / ').includes('TS')
+  const picHeadersFor=role=>['PIC',...scoreHeadersFor(role)]
+  const picValuesFor=role=>r=>[r.pic,...scoreValuesFor(role)(r)]
   const used=new Set(['Ringkasan Regional'])
   for(const nopRow of data.nops){
     let name=String(nopRow.nop).replace(/[\\/?*[\]:]/g,' ').slice(0,31).trim()||'NOP'
     for(let i=2;used.has(name);i++)name=`${String(nopRow.nop).slice(0,27)} (${i})`
     used.add(name)
-    const sheet=newSheet(name,'',[34,16,12,12,12,16])
+    const sheet=newSheet(name,'',[34,...Array(11).fill(14)])
     for(const [label,set] of [['MBP',mbp],['TS',ts]]){
       if(label==='TS')sheet.addRow([])
-      const rows=set.pics.filter(r=>r.regional===nopRow.regional&&r.nop===nopRow.nop)
+      const rows=set.pics.filter(r=>r.regional===nopRow.regional&&r.nop===nopRow.nop),picHeaders=picHeadersFor(label),picValues=picValuesFor(label)
       band(sheet,`${label} · ${nopRow.nop}`,picHeaders.length,PALETTE[label].band)
-      table(sheet,picHeaders,rows.map(picValues),2,{palette:PALETTE[label],total:rows.length?['TOTAL',...picValues({...totals(rows)}).slice(1)]:null})
+      table(sheet,picHeaders,rows.map(picValues),2,{palette:PALETTE[label],marks:rows.map(isDual),total:rows.length?['TOTAL',...picValues(totals(rows)).slice(1)]:null})
     }
+    if(data.pics.some(r=>r.regional===nopRow.regional&&r.nop===nopRow.nop&&isDual(r))){sheet.addRow([]);const note=sheet.addRow(['Baris kuning: PIC mengerjakan ticket MBP dan TS sekaligus, jadi muncul di tabel MBP maupun TS. Nama PIC tidak memuat BPS/TS, sehingga jenisnya ditebak dari nomor ticket.']);note.getCell(1).font={italic:true,color:{argb:'FF7A5D12'}}}
   }
-  // Posisi grafik di Ringkasan Regional: grid 2×2 di atas tabel.
-  charts.forEach((chart,i)=>{const col=i%2?8:0,row=Math.floor(i/2)*21;chart.from={col,row};chart.to={col:i%2?16:8,row:row+20}})
+  // Posisi grafik di Ringkasan Regional: berdampingan di atas tabel.
+  charts.forEach((chart,i)=>{const col=i%2?8:0,row=Math.floor(i/2)*CHART_ROWS;chart.from={col,row};chart.to={col:i%2?16:8,row:row+CHART_ROWS-1}})
   return{book,charts,filename:`Productivity-PIC_${data.date_from}_${data.date_to}.xlsx`}
 }
 
