@@ -121,8 +121,10 @@ function parseSomsaL0Components(matrix,headers){
     const missing=SOMSA_COMPONENTS.filter(key=>!item.components.has(key))
     if(missing.length)throw new ValidationError(`Komponen SOMSA L0 belum lengkap untuk ${item.name}, ${item.period}: ${missing.join(', ')}.`)
     const score=Math.round([...item.components.values()].reduce((sum,value)=>sum+value,0)*1e10)/1e10
-    // Seventeen source scores rounded to four decimals can exceed 100 by <.001.
-    const code=category(score<=100.001?Math.min(score,100):score)
+    // Each of the 17 source scores is rounded to four decimals, so a true 85 can sum to
+    // 84.9999 and 100 to 100.0001. eKPI categorizes the total rounded to a whole number
+    // (84.8481 → 85 Baik, 84.4869 → 84 Cukup), so the category uses that rounded total.
+    const code=category(Math.round(score))
     if(!code)throw new ValidationError(`Total Skor KPI SOMSA L0 di luar rentang 0–100 untuk ${item.name}, ${item.period}: ${score}.`)
     rows.push({name:item.name,region:item.region,period:item.period,son_l1_category:'',somsa_l0_category:CATEGORY_NAMES[code],somsa_l0_score:score})
   }

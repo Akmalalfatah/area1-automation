@@ -94,8 +94,8 @@ test('filters use a date range at every list level, drill-down replaces the NOP 
   vm.runInNewContext(await fs.readFile(new URL('../web/static/productivity.js',import.meta.url),'utf8'),sandbox);
   const page=new sandbox.window.ProductivityWorkspace({}),nodes=[];
   const walk=node=>{if(Array.isArray(node)){node.forEach(walk);return;}if(node&&typeof node==='object'){nodes.push(node);walk(node.props?.children);}};
-  walk(page.renderFilters());assert.equal(page.state.nop,'');const labels=()=>nodes.filter(x=>x.type==='label').map(x=>x.props.children[0].props.children[0]);assert.deepEqual(labels(),['Date From','Date To','Jenis PIC','Search']);
-  page.state.regional='R01_Sumbagut';page.state.meta={regional:'R01_Sumbagut',nops:['MEDAN']};nodes.length=0;walk(page.renderFilters());assert.deepEqual(labels(),['Date From','Date To','Jenis PIC','Search']);assert.equal(page.level(),'regional');
+  walk(page.renderFilters());assert.equal(page.state.nop,'');const labels=()=>nodes.filter(x=>x.type==='label').map(x=>x.props.children[0].props.children[0]);assert.deepEqual(labels(),['Date From','Date To','Jenis PIC','Jenis Kerusakan','Search']);
+  page.state.regional='R01_Sumbagut';page.state.meta={regional:'R01_Sumbagut',nops:['MEDAN']};nodes.length=0;walk(page.renderFilters());assert.deepEqual(labels(),['Date From','Date To','Jenis PIC','Jenis Kerusakan','Search']);assert.equal(page.level(),'regional');
   page.state.nop='MEDAN';assert.equal(page.level(),'nop');
   page.state.picId='test';assert.equal(page.renderFilters(),null);nodes.length=0;walk(page.renderTickets({pic:{pic:'Test',regional:'R01_Sumbagut',nops:['MEDAN'],role:'TS'},tickets:[],pagination:null}));assert.equal(nodes.filter(x=>x.type==='input'||x.type==='select').length,0);
 });
@@ -116,18 +116,18 @@ test('Excel export: Ringkasan Regional berisi 2 section MBP|TS berdampingan, lal
   const summary=book.getWorksheet('Ringkasan Regional'),cells=[];summary.eachRow({includeEmpty:true},row=>cells.push([row.number,row.getCell(1).value]));
   const [sec1]=cells.filter(([,x])=>x==='MBP vs TS PER REGIONAL').map(([n])=>n),[sec2]=cells.filter(([,x])=>x==='MBP vs TS PER NOP').map(([n])=>n);
   assert.ok(sec1<sec2);
-  assert.equal(summary.getRow(sec1+1).getCell(2).value,'MBP');assert.equal(summary.getRow(sec1+1).getCell(13).value,'TS');
-  assert.deepEqual(summary.getRow(sec2+2).values.slice(1),['Regional','NOP','Take Over Ticket','Visit','Backup','Backup %','Target','Score','Kategori','Take Over Ticket','Visit','Target','Score','Kategori']);
-  assert.equal(summary.getRow(sec2+1).getCell(3).value,'MBP');assert.equal(summary.getRow(sec2+1).getCell(10).value,'TS');
+  assert.equal(summary.getRow(sec1+1).getCell(2).value,'MBP');assert.equal(summary.getRow(sec1+1).getCell(7).value,'TS');
+  assert.deepEqual(summary.getRow(sec2+2).values.slice(1),['Regional','NOP','Take Over Ticket','Visit','Backup','Backup %','Score','Rank','Take Over Ticket','Visit','Score','Rank']);
+  assert.equal(summary.getRow(sec2+1).getCell(3).value,'MBP');assert.equal(summary.getRow(sec2+1).getCell(9).value,'TS');
   const nopSheet=book.worksheets[2],labels=[];nopSheet.eachRow({includeEmpty:true},row=>labels.push(row.getCell(1).value));
   assert.ok(String(labels[0]).startsWith('MBP · '));const tsAt=labels.findIndex(v=>String(v).startsWith('TS · '));assert.equal(labels[tsAt-1]??null,null);
-  assert.deepEqual(nopSheet.getRow(2).values.slice(1),['PIC','Take Over Ticket','Visit','Backup','Backup %','Target','Score','Kategori']);
-  assert.deepEqual(nopSheet.getRow(tsAt+2).values.slice(1),['PIC','Take Over Ticket','Visit','Target','Score','Kategori']);
+  assert.deepEqual(nopSheet.getRow(2).values.slice(1),['PIC','Take Over Ticket','Visit','Backup','Backup %','Score','Rank']);
+  assert.deepEqual(nopSheet.getRow(tsAt+2).values.slice(1),['PIC','Take Over Ticket','Visit','Score','Rank']);
   assert.equal(summary.getRow(sec2+2).values.slice(13).includes('Running Hours'),false);
   assert.equal(filename,'Productivity-PIC_2026-09-01_2026-09-14.xlsx');
-  // PIC MBP: Score = TO×1 + Visit×2 + Backup×3, Target = 6 × 3 site/hari × 14 hari, Kategori dari site/hari.
-  const scoreRow=nopSheet.getRow(3).values.slice(1);assert.equal(scoreRow[6],scoreRow[1]+scoreRow[2]*2+scoreRow[3]*3);assert.equal(scoreRow[5],6*3*14);assert.equal(scoreRow[7],p.productivityCategory(scoreRow[6],6,14));
-  {const rows=[];for(let r=sec2+3;summary.getRow(r).getCell(1).value!=='TOTAL';r++)rows.push(summary.getRow(r));const head=summary.getRow(sec2+2).values.slice(1),col=head.indexOf('Kategori')+1,row=rows.find(x=>x.getCell(col).value);assert.ok(row);assert.equal(summary.getCell(row.number,col).fill.fgColor.argb,'FF'+p.CATEGORY_COLOR[row.getCell(col).value][0])}
+  // PIC MBP: Score = TO×1 + Visit×2 + Backup×3; Rank PIC dalam NOP diwarnai skala (Rank 1 hijau).
+  const scoreRow=nopSheet.getRow(3).values.slice(1);assert.equal(scoreRow[5],scoreRow[1]+scoreRow[2]*2+scoreRow[3]*3);
+  {const rows=[];for(let r=sec2+3;summary.getRow(r).getCell(1).value!=='TOTAL';r++)rows.push(summary.getRow(r));const head=summary.getRow(sec2+2).values.slice(1),col=head.indexOf('Rank')+1,first=rows.find(x=>x.getCell(col).value===1);assert.ok(first);assert.equal(summary.getCell(first.number,col).fill.fgColor.argb,'FF'+p.rankColor(1,Math.max(...rows.map(x=>Number(x.getCell(col).value)||0)))[0])}
   const scoped=await p.productivityHierarchy({date_from:'2026-09-01',date_to:'2026-09-14',regional:'R02_Sumbagsel',nop:'JAMBI'});
   assert.deepEqual(scoped.regions.map(r=>r.regional),['R02_Sumbagsel']);assert.ok(scoped.nops.every(r=>r.nop==='JAMBI'));assert.ok(scoped.pics.every(r=>r.nop==='JAMBI'));
 });

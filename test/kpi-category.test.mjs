@@ -38,6 +38,14 @@ test('raw SOMSA L0 accepts 17 component rows and derives period from Month/Year'
   const parsed=await parseKpiCategoryExport(await workbook.xlsx.writeBuffer());assert.equal(parsed.row_count,2);assert.deepEqual(parsed.periods,['2026-11','2026-12']);
   assert.equal(parsed.rows[0].somsa_l0_score,57.6671);assert.equal(parsed.rows[0].somsa_l0_category,'Kurang');assert.equal(parsed.rows[0].son_l1_category,'');assert.equal(parsed.rows[1].somsa_l0_category,'Istimewa');
 })
+test('raw SOMSA L0 rounds the total to a whole number before the category (17 scores rounded to 4 decimals)',async()=>{
+  // Totals from KPIData_SOMSAL0_202610-202611: the official category counts 84.9999 as 85 (Baik).
+  const cases=[['NOP BANDA ACEH','R01_Sumbagut',84.9999,'Baik'],['NOP BENGKULU','R02_Sumbagsel',84.8481,'Baik'],['NOP MEDAN','R01_Sumbagut',84.4869,'Cukup'],
+    ['NOP BUKITTINGGI','R10_Sumbagteng',89.9999,'Baik Sekali'],['NOP BINJAI','R01_Sumbagut',100.0001,'Istimewa'],['NOP PADANG SIDEMPUAN','R01_Sumbagut',79,'Kurang']]
+  const {workbook,sheet}=rawSheet();for(const [name,region,score] of cases)addNop(sheet,{name,region,score})
+  const parsed=await parseKpiCategoryExport(await workbook.xlsx.writeBuffer())
+  for(const [name,,score,expected] of cases){const row=parsed.rows.find(r=>r.name===name);assert.equal(row.somsa_l0_category,expected,`${name} ${score}`);assert.equal(row.somsa_l0_score,score)}
+})
 test('raw SON L1 combines multiple months and classifies a weighted score of 85 as Baik',async()=>{
   const {workbook,sheet}=rawSheet()
   for(const month of [9,10,11,12])addSonNop(sheet,{month})
@@ -46,8 +54,8 @@ test('raw SON L1 combines multiple months and classifies a weighted score of 85 
   assert.deepEqual(parsed.periods,['2026-09','2026-10','2026-11','2026-12'])
   assert.ok(parsed.rows.every(row=>row.son_l1_category==='Baik'&&row.son_l1_score===85))
 })
-test('raw score categories use source totals across all five category boundaries',async()=>{
-  for(const [score,expected] of [[0,'Kurang'],[79.9999,'Kurang'],[80,'Cukup'],[84.9999,'Cukup'],[85,'Baik'],[89.9999,'Baik'],[90,'Baik Sekali'],[94.9999,'Baik Sekali'],[95,'Istimewa'],[100,'Istimewa']]){
+test('raw SOMSA L0 categories use the total rounded to a whole number across all five boundaries',async()=>{
+  for(const [score,expected] of [[0,'Kurang'],[79.4999,'Kurang'],[79.5,'Cukup'],[80,'Cukup'],[84.4999,'Cukup'],[84.5,'Baik'],[84.9999,'Baik'],[85,'Baik'],[89.4999,'Baik'],[89.9999,'Baik Sekali'],[90,'Baik Sekali'],[94.4999,'Baik Sekali'],[94.9999,'Istimewa'],[95,'Istimewa'],[100,'Istimewa']]){
     const {workbook,sheet}=rawSheet();addNop(sheet,{score});const parsed=await parseKpiCategoryExport(await workbook.xlsx.writeBuffer());assert.equal(parsed.rows[0].somsa_l0_category,expected,`score ${score}`);
   }
 })

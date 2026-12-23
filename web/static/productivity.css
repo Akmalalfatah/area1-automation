@@ -92,3 +92,68 @@
 .prod-week:hover{border-color:#2F7BD0}
 .prod-week.is-active{background:#17365D;border-color:#17365D;color:#fff}.prod-week.is-active small{color:#C9D8EA}
 .prod-week-all{margin-left:auto}
+
+/* Infografik Productivity: NOP Analisis, PIC Total vs Aktif, Jenis Kerusakan. */
+.prod-infographics{display:grid;grid-template-columns:repeat(auto-fit,minmax(440px,1fr));gap:16px;margin-bottom:16px}
+.prod-info-card{background:#fff;border:1px solid #DCE3EC;border-radius:10px;padding:18px 20px;display:flex;flex-direction:column;gap:6px}
+.prod-info-card header{display:flex;gap:12px;align-items:center;margin-bottom:8px}
+.prod-info-num{width:38px;height:38px;border-radius:8px;background:#8EA9DB;color:#fff;font-weight:700;font-size:18px;display:grid;place-items:center;flex:none}
+.prod-info-card h3{margin:0;font-size:17px;font-weight:800;color:#14213D}
+.prod-info-card header p{margin:2px 0 0;font-size:11px;color:#6B7A90}
+.prod-info-row{display:grid;align-items:center;gap:10px;min-height:26px;font-size:12px}
+.prod-info-nop{grid-template-columns:150px 1fr 64px 64px}
+.prod-info-pic{grid-template-columns:150px 1fr 60px 44px}
+.prod-info-dmg{grid-template-columns:150px 1fr 52px;border:0;background:none;padding:0 4px;border-radius:6px;cursor:pointer;text-align:left;font:inherit;font-size:12px}
+.prod-info-dmg:hover{background:#F1F5FA}
+.prod-info-dmg.is-selected{background:#FDF3E1;outline:1px solid #E3A33B}
+.prod-info-cols{display:grid;grid-template-columns:150px 1fr 64px 64px;gap:10px;font-size:11px;color:#4B5B70}
+.prod-info-label{text-align:right;color:#4B5B70;font-size:10.5px;letter-spacing:.3px;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.prod-info-track{position:relative;height:20px;border-left:1px solid #CBD5E1}
+.prod-info-track i{position:absolute;left:0;top:0;bottom:0;display:flex;align-items:center;justify-content:flex-end;padding-right:6px;font-style:normal;font-weight:700;font-size:11px;color:#fff;background:#4472C4;box-sizing:border-box;white-space:nowrap}
+.prod-info-pic .prod-info-track i.is-total{background:#D6E0F0}
+.prod-info-pic .prod-info-track i.is-active{background:#1F3864;top:4px;bottom:4px}
+.prod-info-dmg .prod-info-track i{background:#8EA9DB;color:#14213D}
+.prod-info-dmg.is-vswr .prod-info-track i{background:#C0504D;color:#fff}
+.prod-info-dmg.is-vswr .prod-info-label{color:#C0504D;font-weight:800}
+.prod-info-dot{font-weight:800;font-size:13px;color:#1E2B3C;display:flex;align-items:center;gap:6px}
+.prod-info-dot::before{content:'';width:10px;height:10px;border-radius:50%;flex:none}
+.prod-info-dot.is-visit::before{background:#548235}
+.prod-info-dot.is-visit.is-zero{color:#C0504D}
+.prod-info-dot.is-ttr::before{background:#C55A11}
+.prod-info-ratio{font-size:12px;color:#4B5B70;text-align:right}
+.prod-info-ratio b{color:#1F3864}
+.prod-info-pct{font-weight:800;font-size:12px;text-align:right}
+.prod-info-pct.is-good{color:#548235}.prod-info-pct.is-mid{color:#B7860B}.prod-info-pct.is-low{color:#C0504D}
+.prod-info-legend{display:flex;gap:16px;font-size:11px;color:#4B5B70;margin:-4px 0 4px 160px}
+.prod-info-legend i{display:inline-block;width:12px;height:10px;margin-right:5px;vertical-align:middle}
+.prod-info-legend i.is-total{background:#D6E0F0}.prod-info-legend i.is-active{background:#1F3864}
+.prod-info-empty{font-size:12px;color:#6B7A90}
+/* Kartu 3 selebar penuh; tombol baris kerusakan tidak ikut gaya tombol global. */
+.prod-infographics>.prod-info-card:nth-child(3){grid-column:1/-1}
+.prod-infographics button.prod-info-dmg{display:grid!important;grid-template-columns:190px 1fr 60px;width:100%;min-height:28px;height:auto;border:0!important;box-shadow:none!important;background:transparent;padding:2px 6px;justify-content:stretch;color:inherit;text-transform:none;letter-spacing:0}
+.prod-infographics button.prod-info-dmg:hover{background:#F1F5FA}
+.prod-infographics button.prod-info-dmg.is-selected{background:#FDF3E1;outline:1px solid #E3A33B}
+/* Filter jenis kerusakan: chip multi-pilih. */
+.prod-dmg-filter{grid-column:1/-1;display:flex;gap:14px;align-items:flex-start;padding-top:10px;border-top:1px dashed #DCE3EC}
+.prod-dmg-title{font-size:11px;font-weight:700;letter-spacing:.6px;color:#4B5B70;text-transform:uppercase;padding-top:8px;white-space:nowrap}
+.prod-dmg-chips{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.prod-filters button.prod-dmg-chip{height:auto;min-height:32px;padding:6px 12px;border:1px solid #C9D3DF;border-radius:999px;background:#fff;color:#1E2B3C;font-size:12px;font-weight:600;cursor:pointer;box-shadow:none;text-transform:none;letter-spacing:0}
+.prod-filters button.prod-dmg-chip:hover{border-color:#1F3864}
+.prod-filters button.prod-dmg-chip.is-active{background:#1F3864;border-color:#1F3864;color:#fff}
+.prod-filters button.prod-dmg-chip.is-vswr{border-color:#C0504D;color:#C0504D}
+.prod-filters button.prod-dmg-chip.is-vswr.is-active{background:#C0504D;color:#fff}
+.prod-dmg-note{font-size:11px;color:#6B7A90}
+/* Filter jenis kerusakan sebagai dropdown checkbox (menggantikan chip). */
+.prod-dmg-field{position:relative}
+.prod-dmg-select{position:relative}
+.prod-filters button.prod-dmg-toggle{width:100%;height:38px;display:flex;align-items:center;justify-content:space-between;padding:0 12px;border:1px solid #C9D3DF;border-radius:4px;background:#fff;color:#1E2B3C;font-size:12px;font-weight:600;text-align:left;cursor:pointer;box-shadow:none;text-transform:none;letter-spacing:0}
+.prod-filters button.prod-dmg-toggle::after{content:'';width:7px;height:7px;border-right:1.6px solid #1E2B3C;border-bottom:1.6px solid #1E2B3C;transform:rotate(45deg) translateY(-2px)}
+.prod-filters button.prod-dmg-toggle.is-vswr{color:#C0504D;border-color:#C0504D}
+.prod-dmg-menu{position:absolute;z-index:30;top:calc(100% + 4px);left:0;min-width:100%;width:max-content;max-width:340px;background:#fff;border:1px solid #C9D3DF;border-radius:6px;box-shadow:0 10px 24px rgba(20,33,61,.16);padding:6px}
+.prod-dmg-option{display:grid!important;grid-template-columns:18px 1fr auto;gap:8px;align-items:center;padding:7px 8px;border-radius:4px;font-size:12px;font-weight:500;color:#1E2B3C;cursor:pointer;text-transform:none;letter-spacing:0}
+.prod-dmg-option:hover{background:#F1F5FA}
+.prod-dmg-option input{margin:0;width:15px;height:15px;accent-color:#1F3864}
+.prod-dmg-option small{color:#6B7A90;font-size:11px}
+.prod-dmg-option.is-all{border-bottom:1px solid #E5EAF1;border-radius:4px 4px 0 0;margin-bottom:4px;font-weight:700}
+.prod-dmg-option.is-vswr span{color:#C0504D;font-weight:700}
+.prod-dmg-option.is-vswr input{accent-color:#C0504D}

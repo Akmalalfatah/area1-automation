@@ -18,7 +18,8 @@ import {workOrderKey} from './preventive.js'
 import {gensetData,analyzeGenset,saveGensetEvaluation,enrichGensetSource} from './pm-genset.js'
 import {preventiveUploadHistory,applicationUploadHistory} from './db.js'
 import {buildKpiB13Summaries,parseKpiB13} from './kpi-b13.js'
-import {baselineB1Month,hasB1Data,monthRange,nextMonth,regionalB1Month,SLIDE_SEVERITIES} from './mttr-slide.js'
+import {normalizeExcelUpload} from './xls-convert.js'
+import {baselineB1Month,dayRange,hasB1Data,monthRange,nextMonth,regionalB1Month,SLIDE_SEVERITIES} from './mttr-slide.js'
 import {rcaDashboard,rcaSnapshots,rcaTemplate,syncRcaGoogle} from './rca.js'
 import {improvementDashboard,updateImprovement,revertImprovementEdit,approveImprovement,importActivityProgressCsv,addImprovementEvidence,removeImprovementEvidence} from './improvement-sumbagsel.js'
 
@@ -125,7 +126,7 @@ app.post('/api/improvement-sumbagsel/:siteId/approval',asyncHandler(async(req,re
 
 app.post('/api/runs',asyncHandler(async(_req,res)=>res.json(await createRun(RUNS_DIR))))
 app.get('/api/runs/:id',asyncHandler(async(req,res)=>{try{res.json(await loadState(RUNS_DIR,req.params.id))}catch(error){const dataset=await loadDataset(RUNS_DIR,req.params.id).catch(()=>null);if(!dataset)throw error;res.json({id:req.params.id,upload:null,processed:true,report:null,prompt:'',history:true})}}))
-app.post('/api/runs/:id/upload',upload.single('file'),asyncHandler(async(req,res)=>{assertXlsx(req.file);assertDate(req.body.upload_date);res.json(await uploadAndProcess(RUNS_DIR,req.params.id,req.file,req.body.upload_date,req.body.reporting_type))}))
+app.post('/api/runs/:id/upload',upload.single('file'),asyncHandler(async(req,res)=>{await normalizeExcelUpload(req.file);assertXlsx(req.file);assertDate(req.body.upload_date);res.json(await uploadAndProcess(RUNS_DIR,req.params.id,req.file,req.body.upload_date,req.body.reporting_type))}))
 app.post('/api/runs/:id/ticket-summary',upload.single('file'),asyncHandler(async(req,res)=>{assertXlsx(req.file);if(!String(req.body.nop||'').trim())throw new HttpError(422,'Pilih NOP untuk Ticket Summary.');res.json(await uploadTicketMttrSummary(RUNS_DIR,req.params.id,req.file,req.body.nop))}))
 app.post('/api/runs/:id/process',asyncHandler(async(req,res)=>{const dataset=await processRun(RUNS_DIR,req.params.id);res.json({ok:true,date:dataset.date})}))
 app.get('/api/runs/:id/dashboard',asyncHandler(async(req,res)=>{
@@ -148,28 +149,31 @@ app.get('/api/mttr-slide',asyncHandler(async(req,res)=>{
   // periods=YYYY-MM,YYYY-MM,... memilih bulan pembanding secara manual (maks 12).
   const picked=String(req.query.periods||'').split(',').map(v=>v.trim()).filter(Boolean)
   if(picked.some(v=>!/^\d{4}-(0[1-9]|1[0-2])$/.test(v))||picked.length>12)throw Object.assign(new Error('Bulan pembanding harus YYYY-MM, maksimal 12.'),{status:400})
-  const months=picked.length?[...new Set(picked)].sort():monthRange(String(req.query.end||''),req.query.months),snapshots=new Map()
+  // from/to=YYYY-MM-DD (filter mingguan): satu batang per hari, bukan per bulan.
+  const days=req.query.from?dayRange(String(req.query.from),String(req.query.to||req.query.from)):null
+  if(req.query.from&&!days)throw Object.assign(new Error('Rentang harus YYYY-MM-DD.'),{status:400})
+  const months=days||(picked.length?[...new Set(picked)].sort():monthRange(String(req.query.end||''),req.query.months)),snapshots=new Map()
   // Simpan hanya SATU snapshot di memori. Snapshot satu bulan bisa ratusan MB;
   // menyimpan semua bulan pilihan sekaligus membuat Node kehabisan heap.
   const rowsFor=async period=>{if(!snapshots.has(period)){snapshots.clear();snapshots.set(period,await siteDataForUploadMonth(period).then(({data})=>({kpiRows:combinedKpiB13Rows(data),swfmItems:swfmB1Items(data)})))}return snapshots.get(period)}
   const result=[]
   for(const period of months){
     // Bulan yang ada di baseline tetap (file KPIData satu tahun) dipakai langsung.
-    const baseline=baselineB1Month(period)
+    const baseline=period.length===7&&baselineB1Month(period)
     if(baseline){result.push({period,snapshot:'baseline',regions:baseline});continue}
     // Upload closing bulan berikutnya biasanya paling lengkap untuk bulan ini,
     // jadi snapshot bulan berikutnya dicoba lebih dulu.
     let chosen=null,chosenFrom=null
-    for(const candidate of [nextMonth(period),period]){const rows=await rowsFor(candidate);if(hasB1Data(rows,period)){chosen=rows;chosenFrom=candidate;break}}
+    for(const candidate of [nextMonth(period.slice(0,7)),period.slice(0,7)]){const rows=await rowsFor(candidate);if(hasB1Data(rows,period)){chosen=rows;chosenFrom=candidate;break}}
     result.push({period,snapshot:chosenFrom,regions:chosen?regionalB1Month(chosen,period):null})
   }
   res.setHeader('Cache-Control','no-store')
-  res.json({component:'B_1',label:'Restoration Impact Service Incident Alarm',severities:SLIDE_SEVERITIES,targets:MTTR_TARGETS,regions:Object.keys(REGION_NOPS),months:result})
+  res.json({component:'B_1',daily:!!days,label:'Restoration Impact Service Incident Alarm',severities:SLIDE_SEVERITIES,targets:MTTR_TARGETS,regions:Object.keys(REGION_NOPS),months:result})
 }))
 app.get('/api/runs/:id/mttr-boosting',asyncHandler(async(req,res)=>{
-  const dataset=await loadDataset(RUNS_DIR,req.params.id),period=boostingPeriod(req.query,dataset.date),sourceSnapshot=await siteDataForUploadMonth(period),data=sourceSnapshot.data
+  const dataset=await loadDataset(RUNS_DIR,req.params.id),period=boostingPeriod(req.query,dataset.date),range=boostingRange(req.query),sourceSnapshot=await snapshotForRange(period,range),data=withinRange(sourceSnapshot.data,range)
   const selected=dataset.nops.filter(item=>(!req.query.region||item.region===req.query.region)&&(!req.query.nop||item.name===req.query.nop)),names=selected.map(item=>item.name)
-  const b13Rows=combinedKpiB13Rows(data),swfmSummaries=deriveTicketMttrByNop(data,names),kpiSummaries=buildKpiB13Summaries(b13Rows,names)
+  const b13Rows=combinedKpiB13Rows(data).filter(row=>inDateRange(row.occurred_at,range)),swfmSummaries=deriveTicketMttrByNop(data,names),kpiSummaries=buildKpiB13Summaries(b13Rows,names)
   const ticket_summaries=mergeTicketSummaries(names,swfmSummaries,kpiSummaries,period)
   const available_periods=sourceSnapshot.available_periods
   const kpiB13Sources=(data.sources||[]).filter(source=>String(source.source_kind||'').startsWith('kpi_b13'))
@@ -177,7 +181,8 @@ app.get('/api/runs/:id/mttr-boosting',asyncHandler(async(req,res)=>{
   const rowDates=b13Rows.map(row=>String(row.occurred_at||'').slice(0,10)).filter(value=>/^\d{4}-\d{2}-\d{2}$/.test(value)).sort()
   const dates=sourceDates.length?sourceDates:rowDates
   const data_window={start:dates[0]||null,end:dates.at(-1)||null,records:b13Rows.filter(row=>String(row.occurred_at||'').slice(0,7)===period).length,sources:kpiB13Sources.map(source=>({regional:source.regional||'',filename:source.filename||'',upload_date:String(source.upload_date||'').slice(0,10)}))}
-  res.json({period,available_periods,ticket_summaries:withoutSimulationRows(ticket_summaries),debug:buildBoostingDebug(ticket_summaries),data_window,source:sourceSnapshot.historical?'Snapshot file berdasarkan bulan tanggal upload: KPIData B.1-B.3 dengan fallback Ticket SWFM':'KPIData B.1-B.3 dengan fallback Ticket SWFM'})
+  const available_dates=[...new Set(combinedKpiB13Rows(data).map(row=>String(row.occurred_at||'').slice(0,10)).filter(value=>/^\d{4}-\d{2}-\d{2}$/.test(value)))].sort()
+  res.json({period,date_from:range?.from||null,date_to:range?.to||null,available_periods,available_dates,ticket_summaries:withoutSimulationRows(ticket_summaries),debug:buildBoostingDebug(ticket_summaries),data_window,source:sourceSnapshot.historical?'Snapshot file berdasarkan bulan tanggal upload: KPIData B.1-B.3 dengan fallback Ticket SWFM':'KPIData B.1-B.3 dengan fallback Ticket SWFM'})
 }))
 
 app.post('/api/runs/:id/report',externalCallLimit,asyncHandler(async(req,res)=>{
@@ -335,12 +340,12 @@ app.get('/api/runs/:id/export.xlsx',asyncHandler(async(req,res)=>{
 }))
 
 app.get('/api/runs/:id/mttr-boosting/export.xlsx',asyncHandler(async(req,res)=>{
-  const dataset=await loadDataset(RUNS_DIR,req.params.id),period=boostingPeriod(req.query,dataset.date),sourceSnapshot=await siteDataForUploadMonth(period),data=sourceSnapshot.data
+  const dataset=await loadDataset(RUNS_DIR,req.params.id),period=boostingPeriod(req.query,dataset.date),range=boostingRange(req.query),sourceSnapshot=await snapshotForRange(period,range),data=withinRange(sourceSnapshot.data,range)
   const selected=dataset.nops.filter(item=>(!req.query.region||item.region===req.query.region)&&(!req.query.nop||item.name===req.query.nop)),names=selected.map(item=>item.name)
-  const b13Rows=combinedKpiB13Rows(data),summaries=mergeTicketSummaries(names,deriveTicketMttrByNop(data,names),buildKpiB13Summaries(b13Rows,names),period)
-  const workbook=buildBoostingWorkbook(dataset,selected,summaries,{period,region:req.query.region||'',nop:req.query.nop||''}),buffer=await workbook.xlsx.writeBuffer()
+  const b13Rows=combinedKpiB13Rows(data).filter(row=>inDateRange(row.occurred_at,range)),summaries=mergeTicketSummaries(names,deriveTicketMttrByNop(data,names),buildKpiB13Summaries(b13Rows,names),period)
+  const workbook=buildBoostingWorkbook(dataset,selected,summaries,{period:range?`${range.from} s.d. ${range.to}`:period,region:req.query.region||'',nop:req.query.nop||''}),buffer=await workbook.xlsx.writeBuffer()
   const scope=String(req.query.nop||req.query.region||'semua-nop').replace(/[^A-Za-z0-9_-]+/g,'-')
-  res.set({'content-type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','content-disposition':`attachment; filename="Peningkatan-KPI-B-${period}-${scope}.xlsx"`});res.send(Buffer.from(buffer))
+  res.set({'content-type':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet','content-disposition':`attachment; filename="Peningkatan-KPI-B-${range?range.from+'_'+range.to:period}-${scope}.xlsx"`});res.send(Buffer.from(buffer))
 }))
 
 class HttpError extends Error{constructor(status,message){super(message);this.status=status}}
@@ -352,6 +357,31 @@ function assertEvidenceImage(file){
   if(!isPng&&!isJpeg)throw new HttpError(422,'Evidence harus berupa foto .jpg, .jpeg, atau .png yang valid.')
 }
 function assertDate(value){if(!/^\d{4}-\d{2}-\d{2}$/.test(String(value||''))||Number.isNaN(Date.parse(`${value}T00:00:00Z`)))throw new HttpError(400,'Tanggal upload tidak valid.')}
+// Filter mingguan opsional: date_from/date_to (YYYY-MM-DD) membatasi ticket KPIData B.1-B.3
+// dan Ticket SWFM menurut tanggal kejadian (occurred_at). Tanpa keduanya = satu bulan penuh.
+function boostingRange(query){
+  const from=String(query.date_from||'').slice(0,10),to=String(query.date_to||'').slice(0,10),ok=v=>/^\d{4}-\d{2}-\d{2}$/.test(v)
+  if(!from&&!to)return null
+  if(!ok(from)||!ok(to)||from>to)throw new HttpError(400,'date_from/date_to harus berformat YYYY-MM-DD dan berurutan.')
+  return {from,to}
+}
+const inDateRange=(value,range)=>{if(!range)return true;const d=String(value||'').slice(0,10);return d>=range.from&&d<=range.to}
+// Snapshot file disimpan per bulan upload; data closing suatu bulan biasanya ada di upload
+// bulan berikutnya. Untuk filter mingguan, pakai snapshot pertama yang memuat ticket pada
+// rentang tersebut (bulan setelah akhir rentang, bulan akhir, lalu bulan awal).
+async function snapshotForRange(period,range){
+  if(!range)return siteDataForUploadMonth(period)
+  const months=[...new Set([nextMonth(range.to.slice(0,7)),range.to.slice(0,7),nextMonth(range.from.slice(0,7)),range.from.slice(0,7)])]
+  let fallback=null
+  for(const month of months){
+    const snapshot=await siteDataForUploadMonth(month),data=snapshot.data||{}
+    const hits=(data.swfm||[]).some(row=>inDateRange(row.occurred_at,range))||combinedKpiB13Rows(data).some(row=>inDateRange(row.occurred_at,range))
+    if(hits)return snapshot
+    fallback??=snapshot
+  }
+  return fallback
+}
+const withinRange=(data,range)=>range?{...data,swfm:(data.swfm||[]).filter(row=>inDateRange(row.occurred_at,range))}:data
 function boostingPeriod(query,fallbackDate){
   const year=String(query.year||String(fallbackDate||'').slice(0,4)).trim(),month=String(query.month||String(fallbackDate||'').slice(5,7)).trim().padStart(2,'0'),period=`${year}-${month}`
   if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(period))throw new HttpError(400,'Bulan Peningkatan KPI harus berformat YYYY-MM.')

@@ -22,7 +22,8 @@ export const nextMonth=period=>{const [year,month]=period.split('-').map(Number)
 // KPIData menjadi sumber utama per NOP; SWFM hanya dipakai bila NOP tersebut
 // tidak memiliki ticket B.1 di KPIData pada bulan yang sama.
 export function regionalB1Month({kpiRows=[],swfmItems=[]},period){
-  const inPeriod=row=>String(row.occurred_at||'').slice(0,7)===period
+  // period YYYY-MM (bulan) atau YYYY-MM-DD (satu hari, untuk filter mingguan).
+  const inPeriod=row=>String(row.occurred_at||'').slice(0,period.length)===period
   const kpi=kpiRows.filter(row=>row.component==='B_1'&&inPeriod(row)),swfm=swfmItems.filter(inPeriod)
   const result={}
   for(const [region,nops] of Object.entries(REGION_NOPS)){
@@ -65,4 +66,11 @@ export function baselineB1Month(period,baseline=mttrBaseline()){
       return [severity,{p90,tickets:Number(value.tickets)||0,target,achieved:p90===null?null:p90<=target}]
     }))}]
   }))
+}
+
+// Daftar hari YYYY-MM-DD dari..sampai (maks 31 hari) untuk slide mingguan per hari.
+export function dayRange(from,to){
+  const ok=v=>/^\d{4}-\d{2}-\d{2}$/.test(v);if(!ok(from)||!ok(to)||from>to)return null
+  const days=[];for(let d=new Date(from+'T00:00:00Z');d.toISOString().slice(0,10)<=to&&days.length<31;d.setUTCDate(d.getUTCDate()+1))days.push(d.toISOString().slice(0,10))
+  return days
 }

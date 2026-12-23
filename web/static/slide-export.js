@@ -8,7 +8,10 @@
   const esc = v => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const num = (v, d = 0) => Number(v || 0).toLocaleString('id-ID', { minimumFractionDigits: d, maximumFractionDigits: d });
   const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
-  const monthLabel = p => { const [y, m] = String(p || '').split('-'); return m ? `${MONTHS[Number(m) - 1]} ${y}` : String(p || ''); };
+  // Hari (YYYY-MM-DD) ditulis "Sen 10 Nov" untuk slide mingguan per hari.
+  const DAYS = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+  const dayLabel = p => { const d = new Date(p + 'T00:00:00Z'); return `${DAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()].slice(0, 3)}`; };
+  const monthLabel = p => { if (String(p || '').length === 10) return dayLabel(p); const [y, m] = String(p || '').split('-'); return m ? `${MONTHS[Number(m) - 1]} ${y}` : String(p || ''); };
   const regionLabel = r => String(r || '').replace('_', ' ');
   const text = (x, y, value, { size = 20, weight = 400, fill = INK, anchor = 'start', extra = '' } = {}) =>
     `<text x="${x}" y="${y}" font-family="${FONT}" font-size="${size}" font-weight="${weight}" fill="${fill}" text-anchor="${anchor}" ${extra}>${esc(value)}</text>`;
@@ -37,7 +40,7 @@ ${text(W - 56, H - 26, 'A1 Operations Command Center · ' + today(), { size: 16,
     const months = payload.months || [], count = months.length, regions = payload.regions || [];
     const margin = 2, gap = 24, cardW = (W - margin * 2 - gap) / 2, cardH = (H - margin * 2 - gap) / 2;
     // Bulan berurutan ditulis sebagai rentang; bulan pilihan manual yang lompat ditulis satu per satu.
-    const idx = p => { const [y, m] = String(p).split('-').map(Number); return y * 12 + m; }, consecutive = months.every((m, i) => !i || idx(m.period) - idx(months[i - 1].period) === 1);
+    const idx = p => { const [y, m, d] = String(p).split('-').map(Number); return d ? Date.UTC(y, m - 1, d) / 864e5 : y * 12 + m; }, consecutive = months.every((m, i) => !i || idx(m.period) - idx(months[i - 1].period) === 1);
     const range = count ? (count > 1 ? (consecutive ? `${monthLabel(months[0].period)} – ${monthLabel(months[count - 1].period)}` : months.map(m => monthLabel(m.period)).join(', ')) : monthLabel(months[0].period)) : '';
     let body = ''; // transparan: tanpa latar abu-abu di antara kotak
     payload.severities.forEach((severity, si) => {
@@ -66,7 +69,7 @@ ${text(W - 56, H - 26, 'A1 Operations Command Center · ' + today(), { size: 16,
         if (ri) body += `<line x1="${gx}" x2="${gx}" y1="${plotTop}" y2="${base + 48}" stroke="${SITE.grid}" stroke-width="1.5"/>`;
         months.forEach((m, mi) => {
           const item = m.regions?.[region]?.severities?.[severity], bx = bx0 + mi * slot + (slot - bw) / 2, cx = bx + bw / 2;
-          body += text(cx, base + 20, MONTHS[Number(String(m.period).split('-')[1]) - 1], { size: Math.min(14, slot * 0.44), weight: 500, fill: SITE.muted, anchor: 'middle' });
+          body += text(cx, base + 20, (String(m.period).length === 10 ? String(Number(m.period.slice(8))) : MONTHS[Number(String(m.period).split('-')[1]) - 1]), { size: Math.min(14, slot * 0.44), weight: 500, fill: SITE.muted, anchor: 'middle' });
           if (!item || item.p90 == null) { body += text(cx, base - 8, '–', { size: fs + 2, weight: 700, fill: '#A3B1C2', anchor: 'middle' }); return; }
           const by = Math.min(base - 2, yOf(item.p90)), tone = item.p90 <= target ? SITE.good : SITE.bad;
           body += `<rect x="${bx}" y="${by}" width="${bw}" height="${base - by}" fill="${colors[mi]}"/>`;
@@ -90,15 +93,14 @@ ${text(W - 56, H - 26, 'A1 Operations Command Center · ' + today(), { size: 16,
   // di-stretch di PowerPoint: 1920 × 925 px (PNG 3840 × 1850).
   const PW = 1920, PH = 925;
   const ROLE_COLOR = { MBP: '#2F7BD0', TS: '#E8743B' };
-  // Sama dengan server/productivity.js: Score = TO×1 + Visit×2 + Backup×3, Target = akumulasi
-  // bobot × target site/hari × jumlah hari, Kategori dari site per hari = Score ÷ (akumulasi
-  // bobot × jumlah hari): <1 Kurang, 1 Cukup, 2 Baik, 3 Sangat Baik, ≥4 Istimewa.
-  const CATEGORY_COLOR = { Kurang: ['#B42720', '#FFFFFF'], Cukup: ['#E9C644', '#1E2B3C'], Baik: ['#497FB8', '#FFFFFF'], 'Sangat Baik': ['#5EAD64', '#FFFFFF'], Istimewa: ['#1C8A73', '#FFFFFF'] };
-  const categoryOf = (score, weights, days) => { if (!weights) return null; const perDay = score / (weights * Math.max(1, days)); return perDay >= 4 ? 'Istimewa' : perDay >= 3 ? 'Sangat Baik' : perDay >= 2 ? 'Baik' : perDay >= 1 ? 'Cukup' : 'Kurang'; };
+  // Sama dengan server/productivity.js: Score = Take Over×1 + Visit×2 + Backup×3 (TS tanpa Backup).
+  // Warna Rank (sama dengan Excel dan web): skala hijau (Rank 1) → kuning → merah (terbawah).
+  const RANK_SCALE = [[99, 190, 123], [255, 235, 132], [248, 105, 107]];
+  const rankColor = (rank, total) => { const n = parseInt(String(rank).replace('#', ''), 10); if (!n || !total) return null; const t = total > 1 ? (n - 1) / (total - 1) : 0, [a, b, u] = t <= 0.5 ? [RANK_SCALE[0], RANK_SCALE[1], t * 2] : [RANK_SCALE[1], RANK_SCALE[2], (t - 0.5) * 2]; return ['rgb(' + a.map((v, i) => Math.round(v + (b[i] - v) * u)).join(',') + ')', '#1E2B3C']; };
   const pctText = v => v == null ? '—' : num(v, 1) + '%';
   // Atas: Score per regional dan per NOP, MBP vs TS (sama dengan dua grafik di Excel).
   // Bawah: tabel MBP vs TS per NOP. Ukuran pas area gambar di slide.
-  function picChartsSvg(data, mbp, ts) {
+  function picChartsSvg(data, mbp, ts, caption) {
     const regions = data.regions || [], nops = data.nops || [], cardH = 360;
     let body = '';
     const card = (x, y, w, hgt, title) => { body += `<rect x="${x + 1}" y="${y + 1}" width="${w - 2}" height="${hgt - 2}" fill="#FFFFFF" stroke="${SITE.border}" stroke-width="2"/>`; body += text(x + w / 2, y + 32, title, { size: 19, weight: 600, fill: SITE.navy, anchor: 'middle' }); };
@@ -106,7 +108,7 @@ ${text(W - 56, H - 26, 'A1 Operations Command Center · ' + today(), { size: 16,
     const grid = (left, right, top, base, max) => { for (let i = 0; i <= 5; i++) { const gy = base - (base - top) * i / 5; body += `<line x1="${left}" x2="${right}" y1="${gy}" y2="${gy}" stroke="${SITE.grid}" stroke-width="1.5"/>`; body += text(left - 10, gy + 5, num(Math.round(max * i / 5)), { size: 14, fill: SITE.muted, anchor: 'end' }); } };
     const pctOf = m => m?.score || 0;
     const scaleMax = values => { const top = Math.max(10, ...values), step = 10 ** Math.floor(Math.log10(top)) / 2; return Math.ceil(top / step) * step; };
-    // Batang vertikal + label "Kategori · xx,x%" diputar di dalam batang (atau di atasnya bila pendek).
+    // Batang vertikal + angka Score diputar di dalam batang (atau di atasnya bila pendek).
     const barWithLabel = (bx, bw, base, top, max, m, color, size) => { const v = pctOf(m), bh = (base - top) * v / max, label = num(v), inside = bh >= label.length * size * 0.58 + 14;
       body += `<rect x="${bx}" y="${base - bh}" width="${bw}" height="${bh}" fill="${color}"/>`;
       const tx = bx + bw / 2 + size * 0.36, ty = inside ? base - 7 : base - bh - 6;
@@ -141,26 +143,75 @@ ${text(W - 56, H - 26, 'A1 Operations Command Center · ' + today(), { size: 16,
         cx += gap; });
       body += `<line x1="${left}" x2="${right}" y1="${base}" y2="${base}" stroke="#C9D3DF" stroke-width="2"/>`; }
     if (mbp && ts) body += mbpTsNopTable(data, mbp, ts, cardH + 14);
+    if (caption) { const CH = 46; return `<svg xmlns="http://www.w3.org/2000/svg" width="${PW}" height="${PH + CH}" viewBox="0 0 ${PW} ${PH + CH}"><rect width="${PW}" height="${CH - 8}" fill="${SITE.navy}"/>${text(18, 26, caption, { size: 18, weight: 600, fill: '#FFFFFF' })}<g transform="translate(0 ${CH})">${body}</g></svg>`; }
     return `<svg xmlns="http://www.w3.org/2000/svg" width="${PW}" height="${PH}" viewBox="0 0 ${PW} ${PH}">${body}</svg>`;
   }
+  // Slide dashboard: 4 card KPI, 3 infografik (NOP Analisis, PIC Total vs Aktif,
+  // Jenis Kerusakan), lalu tabel MBP vs TS per NOP. Mengikuti filter halaman.
+  function picDashboardSvg(data, mbp, ts, opt = {}) {
+    const DW = 1920, DH = 1142, regions = data.regions || [], nops = data.nops || [], ts_only = opt.role === 'TS';
+    // Tanpa latar & judul: hanya kotak-kotak section (latar PNG transparan).
+    let b = '';
+    const card = (x, y, w, hh) => { b += `<rect x="${x}" y="${y}" width="${w}" height="${hh}" rx="10" fill="#FFFFFF" stroke="${SITE.border}" stroke-width="2"/>`; };
+    const head = (x, y, n, title, sub) => { b += `<rect x="${x + 14}" y="${y + 12}" width="30" height="30" rx="6" fill="#8EA3C7"/>` + text(x + 29, y + 33, n, { size: 16, weight: 700, fill: '#FFFFFF', anchor: 'middle' }) + text(x + 54, y + 30, title, { size: 18, weight: 700, fill: SITE.navy }) + (sub ? text(x + 54, y + 48, sub, { size: 11.5, fill: SITE.muted }) : ''); };
+    // 1. Card KPI
+    const tot = regions.reduce((a, r) => { ['take_over', 'check_in', 'backup', 'score'].forEach(k => a[k] += Number(r[k]) || 0); return a; }, { take_over: 0, check_in: 0, backup: 0, score: 0 });
+    const tiles = [['TAKE OVER TICKET', tot.take_over, SITE.navy], ['VISIT', tot.check_in, '#2F6FB0'], ...(ts_only ? [] : [['BACKUP', tot.backup, SITE.navy]]), ['SCORE', tot.score, '#B7860B']];
+    const ty = 2, th = 104, gap = 18, tw = (DW - 48 - gap * (tiles.length - 1)) / tiles.length;
+    const keyOf = { 'TAKE OVER TICKET': 'take_over', VISIT: 'check_in', BACKUP: 'backup', SCORE: 'score' };
+    const prevTot = opt.before ? (opt.before.regions || []).reduce((a, r) => { ['take_over', 'check_in', 'backup', 'score'].forEach(k => a[k] += Number(r[k]) || 0); return a; }, { take_over: 0, check_in: 0, backup: 0, score: 0 }) : null;
+    tiles.forEach(([label, v, color], i) => { const x = 24 + i * (tw + gap); card(x, ty, tw, th); b += `<rect x="${x}" y="${ty}" width="6" height="${th}" rx="3" fill="${color}"/>` + text(x + 24, ty + 36, label, { size: 15, weight: 700, fill: SITE.muted }) + text(x + 24, ty + 84, num(v), { size: 40, weight: 800, fill: color });
+      if (prevTot) { const pv = prevTot[keyOf[label]], d = v - pv, pct = pv ? d / pv * 100 : null, up = d > 0, c = d === 0 ? SITE.muted : up ? SITE.good : SITE.bad, rx = x + tw - 20;
+        b += text(rx, ty + 58, (d === 0 ? '= ' : up ? '▲ ' : '▼ ') + (d > 0 ? '+' : '') + num(d) + (pct == null ? '' : ' (' + (pct > 0 ? '+' : '') + num(pct, 1) + '%)'), { size: 20, weight: 700, fill: c, anchor: 'end' });
+        b += text(rx, ty + 84, 'vs ' + (opt.beforeName || 'periode sebelumnya') + ': ' + num(pv), { size: 14, fill: SITE.muted, anchor: 'end' }); } });
+    // 2. Tiga infografik
+    const cy = ty + th + 18, ch = 470, c1w = 560, c2w = 560, c3w = DW - 48 - c1w - c2w - gap * 2, x1 = 24, x2 = x1 + c1w + gap, x3 = x2 + c2w + gap;
+    const rowsTop = cy + 76, rowsH = ch - 90;
+    // 2a. NOP Analisis
+    card(x1, cy, c1w, ch); head(x1, cy, '1', 'NOP Analisis', 'Bar = Take Over · Visit Rate = Visit ÷ Take Over · Median TTR');
+    { const list = [...nops].sort((p, q) => q.take_over - p.take_over), rh = Math.min(28, rowsH / Math.max(1, list.length)), max = Math.max(1, ...list.map(r => r.take_over)), lx = x1 + 150, bwMax = c1w - 150 - 200;
+      b += text(x1 + c1w - 110, rowsTop - 8, 'Visit Rate', { size: 11.5, weight: 700, fill: SITE.navy, anchor: 'middle' }) + text(x1 + c1w - 40, rowsTop - 8, 'Median TTR', { size: 11.5, weight: 700, fill: SITE.navy, anchor: 'middle' });
+      list.forEach((r, i) => { const yy = rowsTop + i * rh, w = Math.max(2, bwMax * r.take_over / max), col = i === 0 ? '#1F3864' : i === 1 ? '#2F4F8F' : i === 2 ? '#4472C4' : '#B4C6E7';
+        b += text(lx - 8, yy + rh * 0.66, r.nop, { size: 13, fill: SITE.navy, anchor: 'end' }) + `<rect x="${lx}" y="${yy + 3}" width="${w}" height="${rh - 6}" fill="${col}"/>` + text(lx + w + 4, yy + rh * 0.66, num(r.take_over), { size: 13, weight: 700, fill: SITE.navy });
+        const vr = r.visit_rate, vc = vr == null ? SITE.muted : vr >= 50 ? SITE.good : vr > 0 ? '#B7860B' : SITE.bad;
+        b += text(x1 + c1w - 110, yy + rh * 0.66, vr == null ? '—' : num(vr, 0) + '%', { size: 13.5, weight: 700, fill: vc, anchor: 'middle' }) + text(x1 + c1w - 40, yy + rh * 0.66, r.median_ttr == null ? '—' : num(r.median_ttr, 1) + ' h', { size: 13.5, weight: 600, fill: '#C25E1A', anchor: 'middle' }); }); }
+    // 2b. PIC Total vs PIC Aktif
+    card(x2, cy, c2w, ch); head(x2, cy, '2', 'PIC Total vs PIC Aktif', 'PIC Aktif = punya Take Over, Visit, atau Backup');
+    { const list = [...nops].sort((p, q) => q.total_pics - p.total_pics || q.active_pics - p.active_pics), rh = Math.min(28, rowsH / Math.max(1, list.length)), max = Math.max(1, ...list.map(r => r.total_pics)), lx = x2 + 150, bwMax = c2w - 150 - 120;
+      list.forEach((r, i) => { const yy = rowsTop + i * rh, pct = r.total_pics ? r.active_pics / r.total_pics * 100 : 0, pc = pct >= 50 ? SITE.good : pct > 0 ? SITE.bad : SITE.muted;
+        b += text(lx - 8, yy + rh * 0.66, r.nop, { size: 13, fill: SITE.navy, anchor: 'end' }) + `<rect x="${lx}" y="${yy + 3}" width="${bwMax * r.total_pics / max}" height="${rh - 6}" fill="#D6E0F0"/><rect x="${lx}" y="${yy + 3}" width="${bwMax * r.active_pics / max}" height="${rh - 6}" fill="#1F3864"/>`;
+        b += text(x2 + c2w - 70, yy + rh * 0.66, `${num(r.active_pics)} / ${num(r.total_pics)}`, { size: 13.5, weight: 700, fill: SITE.navy, anchor: 'end' }) + text(x2 + c2w - 14, yy + rh * 0.66, num(pct, 0) + '%', { size: 13.5, weight: 700, fill: pc, anchor: 'end' }); }); }
+    // 2c. Jenis Kerusakan
+    const sel = opt.damage ? opt.damage.split(',') : [];
+    card(x3, cy, c3w, ch); head(x3, cy, '3', 'Jenis Kerusakan', 'Ticket Take Over unik per jenis (dari Summary SWFM)' + (sel.length ? ' · dipilih: ' + sel.join(', ') : ''));
+    { const list = (data.damage_counts || []).filter(d => d.count > 0).sort((p, q) => q.count - p.count), all = list.reduce((a, d) => a + d.count, 0), rh = Math.min(36, rowsH / Math.max(1, list.length)), max = Math.max(1, ...list.map(d => d.count)), lx = x3 + 190, bwMax = c3w - 190 - 130;
+      list.forEach((d, i) => { const yy = rowsTop + i * rh, on = !sel.length || sel.includes(d.name), col = on ? (d.name === 'VSWR' ? '#C2410C' : '#2F6FB0') : '#C9D3DF';
+        b += text(lx - 10, yy + rh * 0.64, d.name, { size: 13, weight: on && sel.length ? 700 : 500, fill: on ? SITE.navy : SITE.muted, anchor: 'end' }) + `<rect x="${lx}" y="${yy + 5}" width="${Math.max(2, bwMax * d.count / max)}" height="${rh - 10}" rx="3" fill="${col}"/>`;
+        b += text(x3 + c3w - 70, yy + rh * 0.64, num(d.count), { size: 13, weight: 700, fill: on ? SITE.navy : SITE.muted, anchor: 'end' }) + text(x3 + c3w - 14, yy + rh * 0.64, all ? num(d.count / all * 100, 1) + '%' : '', { size: 12, fill: SITE.muted, anchor: 'end' }); });
+      if (!list.length) b += text(x3 + c3w / 2, cy + ch / 2, 'Tidak ada ticket pada filter ini', { size: 15, fill: SITE.muted, anchor: 'middle' }); }
+    // 3. Tabel MBP vs TS
+    const tY = cy + ch + 18;
+    if (mbp && ts) b += `<g transform="translate(24 0) scale(${(DW - 48) / PW} 1)">${mbpTsNopTable(data, mbp, ts, tY, DH - 2)}</g>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${DW}" height="${DH}" viewBox="0 0 ${DW} ${DH}">${b}</svg>`;
+  }
   // Tabel MBP | TS per NOP, sama seperti tabel "MBP vs TS PER NOP" di Excel.
-  function mbpTsNopTable(data, mbp, ts, y0) {
+  function mbpTsNopTable(data, mbp, ts, y0, yEnd = PH) {
     // TS tidak punya tugas backup: tanpa Backup dan Backup %.
-    const headsFor = role => ['Take Over Ticket', 'Visit', ...(role === 'TS' ? [] : ['Backup', 'Backup %']), 'Target', 'Score', 'Kategori'];
+    const headsFor = role => ['Take Over Ticket', 'Visit', ...(role === 'TS' ? [] : ['Backup', 'Backup %']), 'Score', 'Rank'];
     const hMbp = headsFor('MBP'), hTs = headsFor('TS'), nMbp = hMbp.length, nTs = hTs.length, nCols = nMbp + nTs;
     const PAL = { MBP: ['#1F5FA8', '#2F7BD0', '#E3EFFC', '#C4DCF5'], TS: ['#C2410C', '#E8743B', '#FDEBDD', '#F9CFAF'] };
     const days = Math.max(1, Math.round((Date.parse(data.date_to + 'T00:00:00Z') - Date.parse(data.date_from + 'T00:00:00Z')) / 86400000) + 1);
     const sum = rows => { const t = { take_over: 0, check_in: 0, backup: 0, capacity: 0, score_pics: 0 }; rows.forEach(r => Object.keys(t).forEach(k => { t[k] += Number(r[k]) || 0; })); t.backup_percent = t.check_in ? t.backup / t.check_in * 100 : null;
-      t.score_take_over = t.take_over; t.score_visit = t.check_in * 2; t.score_backup = t.backup * 3; t.score = t.score_take_over + t.score_visit + t.score_backup; t.target = t.capacity * days; t.achievement = t.target ? Math.round(t.score / t.target * 1000) / 10 : null; t.category = categoryOf(t.score, t.score_pics, days); return t; };
-    const cellsFor = role => r => { if (!r) return headsFor(role).map(() => '—'); const tsRole = role === 'TS'; return [num(r.take_over), num(r.check_in), ...(tsRole ? [] : [num(r.backup), r.backup_percent == null ? '—' : num(r.backup_percent, 1) + '%']), num(r.target), num(r.score), r.category || '—']; };
+      t.score_take_over = t.take_over; t.score_visit = t.check_in * 2; t.score_backup = t.backup * 3; t.score = t.score_take_over + t.score_visit + t.score_backup; return t; };
+    const cellsFor = role => r => { if (!r) return headsFor(role).map(() => '—'); const tsRole = role === 'TS'; return [num(r.take_over), num(r.check_in), ...(tsRole ? [] : [num(r.backup), r.backup_percent == null ? '—' : num(r.backup_percent, 1) + '%']), num(r.score), r.rank ? '#' + r.rank : '—']; };
     const key = r => r.regional + '|' + r.nop, find = (set, r) => set.nops.find(x => key(x) === key(r));
-    const list = data.nops || [], dualTotal = list.reduce((a, r) => a + (r.dual_role_pics || 0), 0), noteH = dualTotal ? 26 : 0;
+    const list = data.nops || [], noteH = 0;
     const regW = 150, nopW = 170, x0 = 1, colW = (PW - 2 - regW - nopW) / nCols, bandH = 28, headH = 40;
     const blockX = { MBP: x0 + regW + nopW, TS: x0 + regW + nopW + colW * nMbp };
-    const rowH = (PH - 1 - y0 - bandH - headH - noteH) / (list.length + 1), fs = rowH >= 30 ? 14 : 13, mid = ry => ry + rowH / 2 + fs * 0.36;
-    // Score & Kategori disorot supaya langsung menarik perhatian.
-    const highlightCell = (sx, i, heads, ry, v) => { const hd = heads[i]; if (hd === 'Kategori') { const c = CATEGORY_COLOR[v]; return c ? `<rect x="${sx}" y="${ry}" width="${colW}" height="${rowH}" fill="${c[0]}"/>` : ''; } if (hd === 'Score') return `<rect x="${sx}" y="${ry}" width="${colW}" height="${rowH}" fill="#E1EAF5"/>`; return ''; };
-    const textColorFor = (hd, v) => hd === 'Kategori' ? (CATEGORY_COLOR[v] || [0, undefined])[1] : undefined;
+    const rowH = (yEnd - 1 - y0 - bandH - headH - noteH) / (list.length + 1), fs = rowH >= 30 ? 14 : 13, mid = ry => ry + rowH / 2 + fs * 0.36;
+    // Score disorot; Rank diberi warna skala sesuai posisinya (rank_total = jumlah NOP se-Area 1).
+    const highlightCell = (sx, i, heads, ry, v, total) => { const hd = heads[i]; if (hd === 'Rank') { const c = rankColor(v, total); return c ? `<rect x="${sx}" y="${ry}" width="${colW}" height="${rowH}" fill="${c[0]}"/>` : ''; } if (hd === 'Score') return `<rect x="${sx}" y="${ry}" width="${colW}" height="${rowH}" fill="#E1EAF5"/>`; return ''; };
+    const textColorFor = (hd, v, total) => hd === 'Rank' ? (rankColor(v, total) || [0, undefined])[1] : undefined;
     let b = `<rect x="${x0}" y="${y0}" width="${regW}" height="${bandH + headH}" fill="#17365D"/><rect x="${x0 + regW}" y="${y0}" width="${nopW}" height="${bandH + headH}" fill="#29496C"/>`;
     b += text(x0 + regW / 2, y0 + (bandH + headH) / 2 + 6, 'Regional', { size: 16, weight: 600, fill: '#FFFFFF', anchor: 'middle' }) + text(x0 + regW + nopW / 2, y0 + (bandH + headH) / 2 + 6, 'NOP', { size: 16, weight: 600, fill: '#FFFFFF', anchor: 'middle' });
     [['MBP', hMbp, nMbp], ['TS', hTs, nTs]].forEach(([k, heads, n]) => { const sx = blockX[k], bw = colW * n; b += `<rect x="${sx}" y="${y0}" width="${bw}" height="${bandH}" fill="${PAL[k][0]}"/>` + text(sx + bw / 2, y0 + 20, k, { size: 17, weight: 700, fill: '#FFFFFF', anchor: 'middle' });
@@ -172,7 +223,7 @@ ${text(W - 56, H - 26, 'A1 Operations Command Center · ' + today(), { size: 16,
     const top = y0 + bandH + headH;
     list.forEach((r, i) => { const ry = top + i * rowH;
       b += `<rect x="${x0 + regW}" y="${ry}" width="${nopW}" height="${rowH}" fill="${i % 2 ? '#E8EEF6' : '#FFFFFF'}"/>` + text(x0 + regW + nopW / 2, mid(ry), r.nop, { size: fs, anchor: 'middle' });
-      [['MBP', find(mbp, r), hMbp], ['TS', find(ts, r), hTs]].forEach(([k, m, heads]) => { const sx = blockX[k], bw = colW * heads.length; b += `<rect x="${sx}" y="${ry}" width="${bw}" height="${rowH}" fill="${i % 2 ? PAL[k][2] : '#FFFFFF'}"/>`; cellsFor(k)(m).forEach((v, c) => { const cx = sx + colW * c; b += highlightCell(cx, c, heads, ry, v); b += text(cx + colW / 2, mid(ry), v, { size: fs, weight: heads[c] === 'Score' || heads[c] === 'Kategori' ? 700 : 400, anchor: 'middle', fill: textColorFor(heads[c], v) }); }); }); });
+      [['MBP', find(mbp, r), hMbp], ['TS', find(ts, r), hTs]].forEach(([k, m, heads]) => { const sx = blockX[k], bw = colW * heads.length; b += `<rect x="${sx}" y="${ry}" width="${bw}" height="${rowH}" fill="${i % 2 ? PAL[k][2] : '#FFFFFF'}"/>`; cellsFor(k)(m).forEach((v, c) => { const cx = sx + colW * c; b += highlightCell(cx, c, heads, ry, v, m?.rank_total); b += text(cx + colW / 2, mid(ry), v, { size: fs, weight: heads[c] === 'Score' || heads[c] === 'Rank' ? 700 : 400, anchor: 'middle', fill: textColorFor(heads[c], v, m?.rank_total) }); }); }); });
     // Regional ditulis sekali per kelompok NOP (seperti merge di Excel).
     let start = 0; list.forEach((r, i) => { const next = list[i + 1]; if (next && next.regional === r.regional) return; const ry = top + start * rowH, gh = (i - start + 1) * rowH;
       b += `<rect x="${x0}" y="${ry}" width="${regW}" height="${gh}" fill="#FFFFFF"/>` + text(x0 + regW / 2, ry + gh / 2 + 6, regionLabel(r.regional), { size: 15, weight: 700, fill: SITE.navy, anchor: 'middle' });
@@ -180,7 +231,6 @@ ${text(W - 56, H - 26, 'A1 Operations Command Center · ' + today(), { size: 16,
     const ty = top + list.length * rowH;
     b += `<rect x="${x0}" y="${ty}" width="${regW + nopW}" height="${rowH}" fill="#D9E2EE"/>` + text(x0 + (regW + nopW) / 2, mid(ty), 'TOTAL', { size: fs, weight: 700, fill: SITE.navy, anchor: 'middle' });
     [['MBP', sum(mbp.nops), hMbp], ['TS', sum(ts.nops), hTs]].forEach(([k, m, heads]) => { const sx = blockX[k], bw = colW * heads.length; b += `<rect x="${sx}" y="${ty}" width="${bw}" height="${rowH}" fill="${PAL[k][3]}"/>`; cellsFor(k)(m).forEach((v, c) => { const cx = sx + colW * c; b += highlightCell(cx, c, heads, ty, v); b += text(cx + colW / 2, mid(ty), v, { size: fs, weight: 700, anchor: 'middle', fill: textColorFor(heads[c], v) }); }); });
-    if (dualTotal) { const ny = ty + rowH + noteH / 2 + 5; b += text(x0 + 10, ny, `Catatan: ${dualTotal} PIC mengerjakan ticket MBP dan TS sekaligus, ikut dihitung pada baris MBP maupun TS di atas.`, { size: 13, fill: '#7A5D12', weight: 600 }); }
     return b;
   }
 
@@ -299,12 +349,12 @@ ${text(W - 56, H - 26, 'A1 Operations Command Center · ' + today(), { size: 16,
 
   /* MTTR: memuat data slide sendiri berdasarkan bulan akhir & jumlah bulan. */
   class MttrSlideDialog extends React.Component {
-    constructor(props) { super(props); this.state = { months: 3, end: props.period, manual: false, picked: [], add: '', payload: null, loading: true, error: '' }; }
+    constructor(props) { super(props); this.state = { daily: !!props.range, months: 3, end: props.period, manual: false, picked: [], add: '', payload: null, loading: true, error: '' }; }
     componentDidMount() { this.load(); }
     async load() {
       const token = this.token = (this.token || 0) + 1; this.setState({ loading: true, error: '' });
       try {
-        const response = await fetch(this.state.manual && this.state.picked.length ? `/api/mttr-slide?periods=${encodeURIComponent(this.state.picked.join(','))}` : `/api/mttr-slide?end=${encodeURIComponent(this.state.end)}&months=${this.state.months}`, { cache: 'no-store' }), data = await response.json();
+        const r = this.props.range, response = await fetch(this.state.daily && r ? `/api/mttr-slide?from=${r.from}&to=${r.to}` : this.state.manual && this.state.picked.length ? `/api/mttr-slide?periods=${encodeURIComponent(this.state.picked.join(','))}` : `/api/mttr-slide?end=${encodeURIComponent(this.state.end)}&months=${this.state.months}`, { cache: 'no-store' }), data = await response.json();
         if (!response.ok) throw new Error(data.detail || 'Data slide MTTR gagal dimuat.');
         if (token === this.token) this.setState({ payload: data, loading: false });
       } catch (e) { if (token === this.token) this.setState({ error: e.message, loading: false }); }
@@ -313,7 +363,9 @@ ${text(W - 56, H - 26, 'A1 Operations Command Center · ' + today(), { size: 16,
       const h = React.createElement, s = this.state;
       const chip = { display: 'inline-flex', alignItems: 'center', gap: 4, padding: '3px 8px', border: '1px solid #C9D3DF', borderRadius: 4, fontSize: 12, marginRight: 4 };
       const setPicked = picked => this.setState({ picked: [...new Set(picked)].sort().slice(0, 12) }, () => this.load());
-      const mode = h('label', null, h('span', null, 'Mode'), h('select', { value: s.manual ? 'manual' : 'auto', onChange: e => { const manual = e.target.value === 'manual'; this.setState({ manual, picked: manual && !s.picked.length ? (s.payload?.months || []).map(m => m.period).filter(Boolean) : s.picked }, () => this.load()); } }, h('option', { value: 'auto' }, 'Berurutan'), h('option', { value: 'manual' }, 'Pilih bulan manual')));
+      const r = this.props.range;
+      const mode = h('label', null, h('span', null, 'Mode'), h('select', { value: s.daily && r ? 'daily' : s.manual ? 'manual' : 'auto', onChange: e => { if (e.target.value === 'daily') return this.setState({ daily: true }, () => this.load()); const manual = e.target.value === 'manual'; this.setState({ daily: false, manual, picked: manual && !s.picked.length ? (s.payload?.months || []).map(m => m.period).filter(Boolean) : s.picked }, () => this.load()); } }, ...(r ? [h('option', { key: 'd', value: 'daily' }, `Per hari (${monthLabel(r.from)} – ${monthLabel(r.to)})`)] : []), h('option', { key: 'a', value: 'auto' }, 'Berurutan'), h('option', { key: 'm', value: 'manual' }, 'Pilih bulan manual')));
+      if (s.daily && r) return h(SlideDialog, { title: 'Slide MTTR B.1 per Severity · per hari', controls: mode, loading: s.loading, error: s.error, svg: s.payload ? mttrSvg(s.payload) : '', filename: `MTTR-B1-Severity_${r.from}_${r.to}.png`, onClose: this.props.onClose });
       if (s.manual) {
         const controls = h(React.Fragment || 'span', null, mode,
           h('label', null, h('span', null, 'Tambah bulan'), h('input', { type: 'month', value: s.add, onChange: e => { const v = e.target.value; if (v) setPicked([...s.picked, v]); this.setState({ add: '' }); } })),
@@ -327,15 +379,32 @@ ${text(W - 56, H - 26, 'A1 Operations Command Center · ' + today(), { size: 16,
     }
   }
 
+  // Keterangan week & filter di atas gambar slide Productivity.
+  const isoWeek = d => { const t = new Date(d + 'T00:00:00Z'), thu = new Date(t); thu.setUTCDate(t.getUTCDate() + 3 - ((t.getUTCDay() + 6) % 7)); const y = thu.getUTCFullYear(), j4 = new Date(Date.UTC(y, 0, 4)); j4.setUTCDate(j4.getUTCDate() - ((j4.getUTCDay() + 6) % 7)); return { y, w: Math.round((thu - j4) / 6048e5) + 1 }; };
+  const weekSpan = (from, to) => { if (!from || !to) return null; const a = new Date(from + 'T00:00:00Z'), b = new Date(to + 'T00:00:00Z'); if (a.getUTCDay() !== 1 || b.getUTCDay() !== 0) return null; const x = isoWeek(from), y = isoWeek(to); return { x, y }; };
+  const shortDay = d => new Date(d + 'T00:00:00Z').toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+  const weekTag = (from, to) => { const k = weekSpan(from, to); return k ? (k.x.w === k.y.w ? `W${k.x.w}-${k.x.y}` : `W${k.x.w}-W${k.y.w}-${k.y.y}`) : `${from}_${to}`; };
+  const damageTag = f => f && f.damage ? '_' + f.damage.split(',').map(x => x.split(/[ &/]/)[0]).join('-') : '';
+  // Rentang pembanding: periode sama panjang tepat sebelum rentang terpilih (week sebelumnya).
+  const prevRange = (from, to) => { if (!from || !to) return null; const a = Date.parse(from + 'T00:00:00Z'), b = Date.parse(to + 'T00:00:00Z'), len = b - a + 864e5, iso = t => new Date(t).toISOString().slice(0, 10); return { from: iso(a - len), to: iso(a - 864e5) }; };
+  const rangeName = (from, to) => { const k = weekSpan(from, to); return k ? (k.x.w === k.y.w ? `W${k.x.w}` : `W${k.x.w}–${k.y.w}`) : shortDay(from) + ' – ' + shortDay(to); };
+  const picCaption = (p, regions) => { const f = p.filters || {}, k = weekSpan(p.dateFrom, p.dateTo), parts = [];
+    parts.push((k ? (k.x.w === k.y.w ? `Week ${k.x.w}` : `Week ${k.x.w}–${k.y.w}`) + ' · ' : '') + shortDay(p.dateFrom) + ' – ' + shortDay(p.dateTo));
+    parts.push('Kerusakan: ' + (f.damage ? f.damage.split(',').join(', ') : 'Semua'));
+    if (f.regional) parts.push(regionLabel(f.regional)); else if (regions && regions.length < 3) parts.push(regions.map(regionLabel).join(', '));
+    if (f.nop) parts.push('NOP ' + f.nop); if (f.search) parts.push('Cari: ' + f.search);
+    return parts.join('   |   '); };
+
   /* Productivity: memuat hierarchy (MBP + TS) untuk rentang tanggal yang dipilih. */
   class ProductivitySlideDialog extends React.Component {
     constructor(props) { super(props); this.state = { payload: null, loading: true, error: '', hidden: [] }; }
     async componentDidMount() {
       try {
         // clean=1: slide harus bersih dari PIC MBP+TS ganda dan RH anomali (lihat server/productivity.js).
-        const load = async role => { const q = new URLSearchParams({ date_from: this.props.dateFrom || '', date_to: this.props.dateTo || '', clean: '1', ...(role ? { role } : {}) }); const response = await fetch('/api/productivity/hierarchy?' + q, { cache: 'no-store' }), data = await response.json(); if (!response.ok) throw new Error(data.detail || 'Data slide Productivity gagal dimuat.'); return data; };
-        const [all, mbp, ts] = await Promise.all([load(''), load('MBP'), load('TS')]);
-        this.setState({ payload: { all, mbp, ts }, loading: false });
+        const load = async (role, from = this.props.dateFrom, to = this.props.dateTo) => { const f = this.props.filters || {}, q = new URLSearchParams({ date_from: from || '', date_to: to || '', clean: '1', ...(role ? { role } : {}) }); for (const k of ['damage', 'regional', 'nop', 'search']) if (f[k]) q.set(k, f[k]); const response = await fetch('/api/productivity/hierarchy?' + q, { cache: 'no-store' }), data = await response.json(); if (!response.ok) throw new Error(data.detail || 'Data slide Productivity gagal dimuat.'); return data; };
+        const prev = prevRange(this.props.dateFrom, this.props.dateTo);
+        const [all, mbp, ts, before] = await Promise.all([load(''), load('MBP'), load('TS'), prev ? load('', prev.from, prev.to).catch(() => null) : null]);
+        this.setState({ payload: { all, mbp, ts, before, prev }, loading: false });
       } catch (e) { this.setState({ error: e.message, loading: false }); }
     }
     render() {
@@ -346,7 +415,7 @@ ${text(W - 56, H - 26, 'A1 Operations Command Center · ' + today(), { size: 16,
       const toggle = reg => { const hidden = s.hidden.includes(reg) ? s.hidden.filter(x => x !== reg) : [...s.hidden, reg]; if (hidden.length < all.length) this.setState({ hidden }); };
       const controls = all.length ? h('label', null, h('span', null, 'Regional'), h('span', { style: { display: 'inline-flex', gap: 10, flexWrap: 'wrap' } }, all.map(reg => h('label', { key: reg, style: { display: 'inline-flex', flexDirection: 'row', alignItems: 'center', gap: 6, fontWeight: 500 } }, h('input', { type: 'checkbox', style: { width: 16, height: 16, minHeight: 0, padding: 0, margin: 0 }, checked: !s.hidden.includes(reg), onChange: () => toggle(reg) }), regionLabel(reg))))) : null;
       const suffix = s.hidden.length ? '_' + all.filter(r => !s.hidden.includes(r)).map(r => r.split('_')[0]).join('-') : '';
-      return h(SlideDialog, { title: 'Image Slide Productivity PIC MBP & TS', controls, loading: s.loading, error: s.error, svg: s.payload ? picChartsSvg(pick(s.payload.all), pick(s.payload.mbp), pick(s.payload.ts)) : '', filename: `Productivity-PIC_${p.dateFrom}_${p.dateTo}${suffix}.png`, onClose: p.onClose });
+      return h(SlideDialog, { title: 'Image Slide Productivity PIC MBP & TS', controls, loading: s.loading, error: s.error, svg: s.payload ? picDashboardSvg(pick(s.payload.all), pick(s.payload.mbp), pick(s.payload.ts), { title: 'Productivity PIC · ' + ((p.filters || {}).damage ? (p.filters.damage.split(',').join(', ')) : 'Semua Jenis Kerusakan'), caption: picCaption(p, all.filter(r => !s.hidden.includes(r))), before: s.payload.before ? pick(s.payload.before) : null, beforeName: s.payload.prev ? rangeName(s.payload.prev.from, s.payload.prev.to) : '', damage: (p.filters || {}).damage || '', role: (p.filters || {}).role }) : '', filename: `Productivity-PIC_${weekTag(p.dateFrom, p.dateTo)}${suffix}${damageTag(p.filters)}.png`, onClose: p.onClose });
     }
   }
 
