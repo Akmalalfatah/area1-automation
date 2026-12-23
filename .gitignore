@@ -1,6 +1,7 @@
 node_modules/
 .npm-cache/
-server/.env
+server/.env*
+!server/.env.example
 data/runs/*
 !data/runs/.gitkeep
 server/node_modules/
